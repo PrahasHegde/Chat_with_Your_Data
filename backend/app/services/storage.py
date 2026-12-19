@@ -19,7 +19,8 @@ from app.errors import AppError
 logger = logging.getLogger(__name__)
 
 BLOCK_BYTES = 1024 * 1024
-CACHE_BYTES = 256 * 1024 * 1024
+# Vercel has 500 MB of temporary space, and installing the app's packages takes most of it.
+CACHE_BYTES = 32 * 1024 * 1024
 ABANDONED_AFTER = timedelta(days=1)
 
 
@@ -81,6 +82,7 @@ class DatabaseFiles:
                 session.expunge_all()  # keep only one block in memory
                 number += 1
             session.commit()
+        self._make_room()
         self.cache.put(key, source)
 
     def fetch(self, key: str) -> Path | None:
@@ -109,7 +111,7 @@ class DatabaseFiles:
         for stat, path in known:
             total += stat.st_size
             if total > CACHE_BYTES:
-                path.unlink(missing_ok=True)
+                self.cache.delete(str(path.relative_to(self.cache.root)))
 
 
 class PartialUploads:

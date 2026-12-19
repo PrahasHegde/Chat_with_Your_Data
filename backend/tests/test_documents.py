@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.db import FilePart, IndexingJob, new_id, now
 from app.errors import ParseError
 from app.main import create_app
-from app.services import parsers
+from app.services import parsers, storage
 from app.services.storage import LocalFiles
 from tests.fakes import HashEmbedder, wait_for
 
@@ -196,3 +196,12 @@ def test_files_survive_losing_the_local_cache(client, upload):
     assert file.content == b"Region,Amount\nNorth,10\n"
     [table] = client.get(f"/api/documents/{document['id']}/tables").json()
     assert table["rows"] == [["North", 10]]
+
+
+def test_spreadsheets_can_be_queried_together_with_a_full_cache(client, upload, monkeypatch):
+    monkeypatch.setattr(storage, "CACHE_BYTES", 0)
+    names = ("north", "south", "west")
+    documents = [upload(f"{n}.csv", f"Region,Amount\n{n},10\n".encode()) for n in names]
+    with client.app.state.documents.tables.open([(d["id"], d["name"]) for d in documents]) as db:
+        total = "+".join(f'(SELECT sum("Amount") FROM {n})' for n in names)
+        assert db.run(f"SELECT {total}").rows == [[30]]

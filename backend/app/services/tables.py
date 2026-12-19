@@ -7,6 +7,7 @@ written by the model, in a connection that can only read the tables it was given
 import logging
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -97,20 +98,19 @@ class TableStore:
 
     def open(self, documents: list[tuple[str, str]]) -> "TableSession":
         """Open the tables of the given (id, name) documents for querying."""
+        # Fetched one at a time, as each is attached: a later one may push it out of the cache.
         return TableSession(
-            [
-                (document_id, name, path)
-                for document_id, name in documents
-                if Path(name).suffix.lower() in EXTENSIONS
-                and (path := self.files.fetch(self._key(document_id)))
-            ]
+            (document_id, name, path)
+            for document_id, name in documents
+            if Path(name).suffix.lower() in EXTENSIONS
+            and (path := self.files.fetch(self._key(document_id)))
         )
 
 
 class TableSession:
     """A sandboxed connection holding one read-only view per table."""
 
-    def __init__(self, files: list[tuple[str, str, Path]]):
+    def __init__(self, files: Iterable[tuple[str, str, Path]]):
         self.tables: list[TableRef] = []
         self._db = duckdb.connect(config={"memory_limit": "1GB"})
         try:

@@ -55,11 +55,10 @@ Use Vercel if you would rather not run a server. Your own server has fewer limit
 
    | Name | Value |
    | --- | --- |
-   | `VERCEL_SUPPORT_LARGE_FUNCTIONS` | `1` (the app is about 600 MB, more than a standard function) |
    | `APP_PASSWORD` | the password for signing in, 10 characters or more |
    | `GROQ_API_KEY` | a key from [Groq](https://console.groq.com/keys) |
 
-4. Redeploy. If a setting is missing, the build log or the page itself says which.
+4. Redeploy. If a setting is missing, the page says which.
 
 Choose a database region close to the function's region (`iad1`, Washington, unless you change it).
 
@@ -67,9 +66,8 @@ What is different there:
 
 - Scanned PDFs can't be read, because Tesseract is not available. PDFs with text work.
 - Files can be up to 25 MB; change this with `MAX_UPLOAD_MB`. Indexing has to finish within 5 minutes, which is enough for thousands of passages.
-- The first visit after a quiet period takes longer, while Vercel starts the app.
+- The first visit after a quiet period can take 20 seconds or so, while Vercel installs the app's packages.
 - Uploaded files count towards the size of your database.
-- Large functions are a beta feature of Vercel.
 
 ### Your own server, with HTTPS
 
