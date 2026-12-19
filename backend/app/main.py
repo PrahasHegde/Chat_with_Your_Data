@@ -12,17 +12,21 @@ from app.api import conversations, documents, session
 from app.api.deps import DocumentsDep, SettingsDep
 from app.auth import Auth
 from app.config import Settings, get_settings
-from app.db import create_session_factory
+from app.db import create_session_factory, create_tables
 from app.errors import AppError
 from app.middleware import Guard
 from app.schemas import AppInfo
 from app.services.chat import ChatService
 from app.services.documents import DocumentService
-from app.services.embeddings import Embedder, SentenceTransformerEmbedder
+from app.services.embeddings import Embedder, OnnxEmbedder
 from app.services.llm import LLM, LangChainLLM
 from app.services.retrieval import Retriever
+from app.services.storage import DatabaseFiles, LocalFiles
 from app.services.tables import TableStore
 from app.services.vector_index import VectorIndex
+
+# What the UI sends at once where requests are limited (4.5 MB on Vercel).
+PART_BYTES = 4 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -42,6 +46,7 @@ def info(settings: SettingsDep, service: DocumentsDep):
         models=settings.llm_models,
         extensions=service.extensions,
         max_upload_mb=settings.max_upload_mb,
+        upload_part_bytes=PART_BYTES if settings.serverless else None,
         ocr_available=service.tesseract is not None,
     )
 
@@ -50,17 +55,30 @@ def create_app(
     settings: Settings | None = None, embedder: Embedder | None = None, llm: LLM | None = None
 ) -> FastAPI:
     settings = settings or get_settings()
-    auth = Auth(settings.app_password, settings.data_dir)
+    if settings.database_url is None:
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+    sessions = create_session_factory(
+        settings.database_url or f"sqlite:///{settings.data_dir / 'app.db'}"
+    )
+    auth = Auth(settings.app_password, sessions)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        sessions = create_session_factory(settings.data_dir / "app.db")
-        embeddings = embedder or SentenceTransformerEmbedder(settings.embedding_model)
+        create_tables(sessions)
+        files = (
+            DatabaseFiles(sessions, settings.data_dir / "cache")
+            if settings.database_url
+            else LocalFiles(settings.data_dir)
+        )
+        # A serverless function gets about one CPU, though it may see all of the machine's.
+        embeddings = embedder or OnnxEmbedder(
+            settings.embedding_model, settings.models_path, threads=1 if settings.serverless else 0
+        )
         index = VectorIndex()
         retriever = Retriever(settings, sessions, embeddings, index)
-        tables = TableStore(settings.data_dir / "tables")
+        tables = TableStore(files)
         app.state.settings = settings
-        app.state.documents = DocumentService(settings, sessions, embeddings, index, tables)
+        app.state.documents = DocumentService(settings, sessions, embeddings, index, tables, files)
         app.state.chat = ChatService(
             settings, sessions, retriever, tables, llm or LangChainLLM(settings)
         )

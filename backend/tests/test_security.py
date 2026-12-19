@@ -1,10 +1,13 @@
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy import select
 
+import vercel_app
 from app import __main__ as launcher
 from app.auth import Auth, WrongPassword
 from app.config import Settings
+from app.db import SignInFailure, create_session_factory, create_tables
 from app.main import create_app
 from tests.fakes import HashEmbedder
 
@@ -16,6 +19,14 @@ def locked(settings, llm):
     settings.app_password = PASSWORD
     with TestClient(create_app(settings, HashEmbedder(), llm)) as client:
         yield client
+
+
+@pytest.fixture
+def sessions(tmp_path):
+    sessions = create_session_factory(f"sqlite:///{tmp_path / 'auth.db'}")
+    create_tables(sessions)
+    yield sessions
+    sessions.kw["bind"].dispose()
 
 
 def sign_in(client, password=PASSWORD):
@@ -46,12 +57,12 @@ def test_cookie_is_secure_over_https(locked):
     assert "Secure" in response.headers["set-cookie"]
 
 
-def test_tokens_expire_and_cannot_be_forged_or_outlive_the_password(tmp_path, monkeypatch):
-    auth = Auth(PASSWORD, tmp_path)
+def test_tokens_expire_and_cannot_be_forged_or_outlive_the_password(sessions, monkeypatch):
+    auth = Auth(PASSWORD, sessions)
     token = auth.sign_in(PASSWORD, "a")
     assert auth.accepts(token)
-    assert Auth(PASSWORD, tmp_path).accepts(token)  # survives a restart
-    assert not Auth("another one", tmp_path).accepts(token)
+    assert Auth(PASSWORD, sessions).accepts(token)  # survives a restart
+    assert not Auth("another one", sessions).accepts(token)
     expires, signature = token.split(".")
     for forged in (None, "", ".", "x.y", f"{int(expires) + 1}.{signature}", f"{expires}.é"):
         assert not auth.accepts(forged)
@@ -59,8 +70,8 @@ def test_tokens_expire_and_cannot_be_forged_or_outlive_the_password(tmp_path, mo
     assert not auth.accepts(token)
 
 
-def test_guessing_is_limited_per_client(tmp_path):
-    auth = Auth(PASSWORD, tmp_path)
+def test_guessing_is_limited_per_client(sessions):
+    auth = Auth(PASSWORD, sessions)
     for _ in range(10):
         with pytest.raises(WrongPassword):
             auth.sign_in("guess", "attacker")
@@ -119,3 +130,27 @@ def test_refuses_to_be_public_without_a_password(monkeypatch):
     monkeypatch.setattr(launcher, "get_settings", lambda: settings)
     with pytest.raises(SystemExit, match="APP_PASSWORD"):
         launcher.main()
+
+
+def test_vercel_explains_missing_settings():
+    with TestClient(vercel_app.build({"APP_PASSWORD": "short"})) as client:
+        page = client.get("/")
+        assert page.status_code == 503
+        assert all(n in page.text for n in ("DATABASE_URL", "APP_PASSWORD", "GROQ_API_KEY"))
+
+
+def test_vercel_app_trusts_the_proxy(monkeypatch, tmp_path):
+    env = {
+        "DATABASE_URL": f"sqlite:///{tmp_path / 'app.db'}",
+        "APP_PASSWORD": PASSWORD,
+        "GROQ_API_KEY": "test",
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    headers = {"x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.9"}
+    with TestClient(vercel_app.build(env), headers=headers) as client:
+        assert client.app.state.settings.serverless
+        assert "Secure" in sign_in(client).headers["set-cookie"]
+        assert sign_in(client, "nope").status_code == 401
+        with client.app.state.auth.sessions() as session:
+            assert session.scalars(select(SignInFailure.client)).all() == ["203.0.113.9"]

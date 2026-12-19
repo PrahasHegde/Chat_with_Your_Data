@@ -8,3 +8,7 @@ __pycache__/
 
 node_modules/
 dist/
+
+# Downloaded by deploy/vercel-build.sh
+/backend/models/
+.vercel/

@@ -5,6 +5,7 @@ import openpyxl
 import pytest
 
 from app.services.chat import extract_sql
+from app.services.storage import LocalFiles
 from app.services.tables import QueryError, TableStore
 from tests.test_chat import ask, events
 
@@ -25,7 +26,7 @@ def workbook(**sheets):
 
 @pytest.fixture
 def store(tmp_path):
-    return TableStore(tmp_path / "tables")
+    return TableStore(LocalFiles(tmp_path / "data"))
 
 
 def add(store, tmp_path, name, content):
@@ -178,7 +179,7 @@ def test_preview_and_delete(client, upload):
     [table] = client.get(f"{url}/tables").json()
     assert (table["name"], table["row_count"], len(table["rows"])) == ("sales", 3, 3)
     client.delete(url)
-    assert list(client.app.state.documents.tables.directory.iterdir()) == []
+    assert client.app.state.documents.files.fetch(f"tables/{document['id']}.duckdb") is None
 
 
 def test_bad_spreadsheets_explain_themselves(upload):

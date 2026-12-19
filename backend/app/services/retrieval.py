@@ -1,4 +1,4 @@
-"""Hybrid retrieval: semantic (FAISS) and keyword (SQLite FTS5) results fused by rank."""
+"""Hybrid retrieval: semantic and keyword (full-text) results fused by rank."""
 
 import re
 
@@ -6,11 +6,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
-from app.db import Chunk, Document
+from app.db import POSTGRES_WORDS, Chunk, Document
 from app.schemas import Source
 from app.services.embeddings import Embedder
 from app.services.vector_index import VectorIndex
 
+LOAD_BATCH = 5000
 RRF_K = 60  # standard damping constant for reciprocal rank fusion
 
 
@@ -54,6 +55,7 @@ class Retriever:
             else:
                 allowed = list(session.scalars(in_scope))
                 limit = self.settings.retrieval_candidates
+                self._load_vectors(session, allowed)
                 ranked = fuse(
                     self.index.search(self.embedder.embed([query])[0], allowed, limit),
                     _keyword_search(session, query, set(allowed), limit),
@@ -75,6 +77,13 @@ class Retriever:
             for number, (chunk, name) in enumerate(rows, start=1)
         ]
 
+    def _load_vectors(self, session, ids: list[int]) -> None:
+        missing = self.index.missing(ids)
+        for start in range(0, len(missing), LOAD_BATCH):
+            batch = missing[start : start + LOAD_BATCH]
+            rows = session.execute(select(Chunk.id, Chunk.embedding).where(Chunk.id.in_(batch)))
+            self.index.add({row.id: row.embedding for row in rows})
+
 
 def _scope(document_ids: list[str] | None) -> list:
     conditions = [Document.status == "ready"]
@@ -87,12 +96,17 @@ def _keyword_search(session, query: str, allowed: set[int], limit: int) -> list[
     words = re.findall(r"\w+", query)
     if not words:
         return []
-    # Quoting each word keeps FTS5 operators in the question from being interpreted.
-    match = " OR ".join(f'"{word}"' for word in words)
-    rows = session.execute(
-        text("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH :match ORDER BY rank"),
-        {"match": match},
-    )
+    # Quoting each word keeps search operators in the question from being interpreted.
+    if session.get_bind().dialect.name == "postgresql":
+        match = " | ".join(f"'{word[:100]}'" for word in words)
+        statement = f"""
+            SELECT id FROM chunks, to_tsquery('english', :match) query
+            WHERE {POSTGRES_WORDS} @@ query
+            ORDER BY ts_rank({POSTGRES_WORDS}, query) DESC, id"""
+    else:
+        match = " OR ".join(f'"{word}"' for word in words)
+        statement = "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH :match ORDER BY rank"
+    rows = session.execute(text(statement), {"match": match})
     return [rowid for (rowid,) in rows if rowid in allowed][:limit]
 
 

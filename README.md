@@ -5,7 +5,7 @@ Ask questions about your own documents and get answers that point to the exact p
 ## Features
 
 - **Cited answers:** every claim links to its source passage, shown next to the original PDF page.
-- **Hybrid search:** semantic (FAISS) and keyword (SQLite FTS5) results are combined, so both paraphrases and exact terms such as part numbers are found. Small libraries are read in full.
+- **Hybrid search:** semantic (embeddings) and keyword (full-text) results are combined, so both paraphrases and exact terms such as part numbers are found. Small libraries are read in full.
 - **Spreadsheets with real maths:** questions about CSV and Excel files are answered by running SQL over every row, shown as a chart or table with the query behind it.
 - **PDF, Word, Markdown and text files**, including scanned PDFs when [Tesseract](https://tesseract-ocr.github.io/) is installed.
 - **Real streaming:** answers appear as they are generated, and can be stopped or regenerated.
@@ -45,9 +45,35 @@ docker compose up --build
 
 ## Deploy
 
-The app needs a server with about 2 GB of memory and a disk that persists.
+Use Vercel if you would rather not run a server. Your own server has fewer limits.
+
+### Vercel
+
+1. Import this repository in Vercel. Leave the root directory and build settings as they are.
+2. In the project, open **Storage** and connect a Postgres database, such as Neon. This sets `DATABASE_URL`. Documents, chats and the search index are all kept there.
+3. Under **Settings > Environment Variables**, add:
+
+   | Name | Value |
+   | --- | --- |
+   | `VERCEL_SUPPORT_LARGE_FUNCTIONS` | `1` (the app is about 600 MB, more than a standard function) |
+   | `APP_PASSWORD` | the password for signing in, 10 characters or more |
+   | `GROQ_API_KEY` | a key from [Groq](https://console.groq.com/keys) |
+
+4. Redeploy. If a setting is missing, the build log or the page itself says which.
+
+Choose a database region close to the function's region (`iad1`, Washington, unless you change it).
+
+What is different there:
+
+- Scanned PDFs can't be read, because Tesseract is not available. PDFs with text work.
+- Files can be up to 25 MB; change this with `MAX_UPLOAD_MB`. Indexing has to finish within 5 minutes, which is enough for thousands of passages.
+- The first visit after a quiet period takes longer, while Vercel starts the app.
+- Uploaded files count towards the size of your database.
+- Large functions are a beta feature of Vercel.
 
 ### Your own server, with HTTPS
+
+You need about 2 GB of memory and a disk that persists.
 
 1. Point a domain at the server and open ports 80 and 443.
 2. Install Docker, clone this repository, and create `.env` with `GROQ_API_KEY`, `APP_PASSWORD` and `DOMAIN`.
@@ -66,11 +92,11 @@ Any platform that builds a `Dockerfile` works. Give it:
 - a persistent disk mounted at `/data`, writable by the container's `app` user,
 - `GROQ_API_KEY`, `APP_PASSWORD`, and `ALLOWED_HOSTS` set to the public host name,
 - `FORWARDED_ALLOW_IPS=*`, so the app knows it is behind the platform's HTTPS proxy,
-- `/api/health` as the health check, and exactly one instance: the index lives in memory.
+- `/api/health` as the health check, and exactly one instance, because indexing is queued in memory.
 
 ### Backups
 
-Everything is in the `/data` volume. Stop the app before copying it, so the database is complete:
+With Docker, everything is in the `/data` volume. Stop the app before copying it, so the database is complete:
 
 ```bash
 docker compose stop app
@@ -106,7 +132,7 @@ API documentation is at http://localhost:8010/api/docs.
 ## How it works
 
 ```
-upload ─► parse (OCR if scanned) ─► chunk ─► embed ─► SQLite ─► FAISS, in memory
+upload ─► parse (OCR if scanned) ─► chunk ─► embed ─► SQLite, or Postgres
 
 spreadsheet ─► typed tables in DuckDB
 
@@ -124,17 +150,19 @@ backend/app/
     documents.py     upload, background indexing, deletion
     retrieval.py     hybrid search
     tables.py        spreadsheet import and sandboxed queries
+    storage.py       uploaded files, on disk or in Postgres
     llm.py           model provider
     chat.py          conversations, prompts, answering
   auth.py        sign-in
   middleware.py  request checks and security headers
   config.py      every setting
   db.py          tables and full-text index
+backend/vercel_app.py  entry point on Vercel, imported by index.py
 frontend/src/
   api/           typed client and queries
   components/    shared UI
   features/      chat, data (charts and tables), library, session, sources
-deploy/          HTTPS setup for a public server
+deploy/          HTTPS setup for a public server, and the Vercel build
 ```
 
 ### Extending it
@@ -144,12 +172,14 @@ deploy/          HTTPS setup for a public server
 | Support a file type | Add a function with `@parser(".ext")` in `services/parsers.py`. The UI picks it up. |
 | Use other Groq models | Set `LLM_MODELS`. The first is the default; the last also rewrites follow-ups. |
 | Use another LLM provider | Install its LangChain package, then set `LLM_PROVIDER`, `LLM_MODELS` and its API key. |
-| Change the embedding model | Set `EMBEDDING_MODEL`. Documents are re-indexed on the next start. |
+| Change the embedding model | Set `EMBEDDING_MODEL` to a mean-pooling model that publishes `onnx/model.onnx`. Documents are re-indexed on the next start; on Vercel, use the retry button. |
+| Use Postgres on your own server | Set `DATABASE_URL`. |
+| Change Python packages | Edit `backend/requirements.txt` and `constraints.txt`, then run `deploy/vercel-requirements.sh`. |
 | Change the look | Edit the colour variables at the top of `frontend/src/index.css`. |
 
 ## Limits
 
-- It is built for one person or a small team who share a library, running as a single instance.
+- It is built for one person or a small team who share a library. Outside Vercel, run a single instance.
 - Passages relevant to a question are sent to the LLM provider. For spreadsheets that means column names, example values and query results. Parsing, OCR, embedding, search and SQL run locally.
 - A calculation is exact, but the model chooses what to calculate. Open "How this was calculated" before relying on a figure.
 - For large libraries, the model sees the most relevant passages, not everything, so "summarise all of it" works best on a small scope.

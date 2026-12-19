@@ -2,26 +2,35 @@
 
 import hashlib
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
+from threading import Lock
 from typing import BinaryIO
 
-import numpy as np
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
-from app.db import Chunk, Conversation, Document, new_id
+from app.db import Chunk, Conversation, Document, IndexingJob, new_id, now
 from app.errors import AppError, Conflict, NotFound, ParseError, TooLarge, UnsupportedType
 from app.services import parsers
 from app.services.embeddings import Embedder
+from app.services.storage import FileStore, PartialUploads
 from app.services.tables import EXTENSIONS as TABLE_EXTENSIONS
 from app.services.tables import TableStore
 from app.services.vector_index import VectorIndex
 
 logger = logging.getLogger(__name__)
+
+# On serverless hosts a request lasts at most 5 minutes, and indexing ends with its request.
+INTERRUPTED_AFTER = timedelta(minutes=6)
+
+# Runs a function with its arguments once the response has been sent.
+Defer = Callable[..., None]
 
 
 class DocumentService:
@@ -32,27 +41,32 @@ class DocumentService:
         embedder: Embedder,
         index: VectorIndex,
         tables: TableStore,
+        files: FileStore,
     ):
         self.settings = settings
         self.sessions = sessions
         self.embedder = embedder
         self.index = index
         self.tables = tables
+        self.files = files
+        self.partial = PartialUploads(sessions)
         self.tesseract = (
             parsers.find_tesseract(settings.tesseract_cmd) if settings.ocr_enabled else None
         )
-        self.upload_dir = settings.data_dir / "uploads"
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
         self._splitter = RecursiveCharacterTextSplitter(
             chunk_size=settings.chunk_size, chunk_overlap=settings.chunk_overlap
         )
         # One worker: parsing and embedding are CPU-bound and already use every core.
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
+        self._indexing = Lock()  # the same limit for serverless requests, which skip the worker
 
     # ---- lifecycle -----------------------------------------------------------------------
 
     def start(self) -> None:
-        """Rebuild the vector index and resume work a previous run did not finish."""
+        """Resume work a previous run did not finish."""
+        if self.settings.serverless:
+            self._reject_other_models()
+            return
         with self.sessions() as session:
             documents = session.scalars(select(Document).order_by(Document.created_at)).all()
             pending = []
@@ -64,15 +78,37 @@ class DocumentService:
                     pending.append(document.id)
             session.commit()
 
-            rows = session.execute(
-                select(Chunk.id, Chunk.embedding).join(Document).where(Document.status == "ready")
-            ).all()
-        if rows:
-            vectors = np.stack([np.frombuffer(row.embedding, np.float32) for row in rows])
-            self.index.add([row.id for row in rows], vectors)
-
         self._worker.submit(self._warm_up)
         for document_id in pending:
+            self._worker.submit(self._ingest, document_id)
+
+    def _reject_other_models(self) -> None:
+        """Nothing runs outside requests here, so leave re-indexing to the user."""
+        with self.sessions() as session:
+            session.execute(
+                update(Document)
+                .where(Document.status == "ready", Document.embedding_model != self.embedder.name)
+                .values(status="failed", error="The embedding model changed. Index this again.")
+            )
+            session.commit()
+
+    def _fail_interrupted(self, session) -> None:
+        started = func.coalesce(IndexingJob.started_at, Document.created_at)
+        interrupted = session.scalars(
+            select(Document)
+            .outerjoin(IndexingJob, IndexingJob.document_id == Document.id)
+            .where(Document.status.in_(("queued", "processing")))
+            .where(started < now() - INTERRUPTED_AFTER)
+        ).all()
+        for document in interrupted:
+            document.status = "failed"
+            document.error = "Indexing took too long and was stopped. Try a smaller file."
+        session.commit()
+
+    def _schedule(self, document_id: str, defer: Defer) -> None:
+        if self.settings.serverless:
+            defer(self._ingest, document_id)
+        else:
             self._worker.submit(self._ingest, document_id)
 
     def stop(self) -> None:
@@ -93,6 +129,8 @@ class DocumentService:
 
     def list_all(self) -> list[Document]:
         with self.sessions() as session:
+            if self.settings.serverless:
+                self._fail_interrupted(session)
             return list(session.scalars(select(Document).order_by(Document.created_at.desc())))
 
     def get(self, document_id: str) -> Document:
@@ -104,7 +142,14 @@ class DocumentService:
         return sorted([*parsers.supported_extensions(), *TABLE_EXTENSIONS])
 
     def path(self, document: Document) -> Path:
-        return self.upload_dir / f"{document.id}{document.extension}"
+        path = self.files.fetch(self._key(document))
+        if path is None:
+            raise NotFound("The file for this document is missing.")
+        return path
+
+    @staticmethod
+    def _key(document: Document) -> str:
+        return f"uploads/{document.id}{document.extension}"
 
     @staticmethod
     def _load(session, document_id: str) -> Document:
@@ -115,35 +160,51 @@ class DocumentService:
 
     # ---- commands ------------------------------------------------------------------------
 
-    def upload(self, filename: str, stream: BinaryIO) -> tuple[Document, bool]:
+    def upload_parts(
+        self, upload_id: str, filename: str, parts: int, defer: Defer
+    ) -> tuple[Document, bool]:
+        """Like `upload`, for a file that was sent in parts."""
+        path = self.files.scratch()
+        try:
+            self.partial.assemble(upload_id, parts, path)
+            with path.open("rb") as stream:
+                return self.upload(filename, stream, defer)
+        finally:
+            path.unlink(missing_ok=True)
+            self.partial.discard(upload_id)
+
+    def upload(self, filename: str, stream: BinaryIO, defer: Defer) -> tuple[Document, bool]:
         """Store a file and queue it. Returns the document and whether it is new."""
-        name = Path(filename.replace("\\", "/")).name[-255:] or "Untitled"
+        filename = filename.replace("\\", "/").replace("\x00", "")
+        name = Path(filename).name[-255:] or "Untitled"
         extension = Path(name).suffix.lower()
         if extension not in self.extensions:
             supported = ", ".join(self.extensions)
             raise UnsupportedType(f"{name} is not a supported file type. Use {supported}.")
 
         document = Document(id=new_id(), name=name, extension=extension)
-        path = self.path(document)
+        path = self.files.scratch()
         try:
             document.size, document.sha256 = self._save(stream, path, name)
+            self.files.put(self._key(document), path)
             with self.sessions() as session:
                 session.add(document)
                 session.commit()
         except IntegrityError:  # the same content is already in the library
-            path.unlink(missing_ok=True)
+            self.files.delete(self._key(document))
             with self.sessions() as session:
                 existing = session.scalars(
                     select(Document).where(Document.sha256 == document.sha256)
                 ).one()
             if existing.status == "failed":
-                existing = self.retry(existing.id)
+                existing = self.retry(existing.id, defer)
             return existing, False
         except BaseException:
             path.unlink(missing_ok=True)
+            self.files.delete(self._key(document))
             raise
 
-        self._worker.submit(self._ingest, document.id)
+        self._schedule(document.id, defer)
         return document, True
 
     def _save(self, stream: BinaryIO, path: Path, name: str) -> tuple[int, str]:
@@ -160,14 +221,15 @@ class DocumentService:
             raise ParseError(f"{name} is empty.")
         return size, hasher.hexdigest()
 
-    def retry(self, document_id: str) -> Document:
+    def retry(self, document_id: str, defer: Defer) -> Document:
         with self.sessions() as session:
             document = self._load(session, document_id)
             if document.status != "failed":
                 raise Conflict("Only failed documents can be retried.")
             document.status, document.error = "queued", None
+            session.merge(IndexingJob(document_id=document_id, started_at=now()))
             session.commit()
-        self._worker.submit(self._ingest, document_id)
+        self._schedule(document_id, defer)
         return document
 
     def delete(self, document_id: str) -> None:
@@ -184,11 +246,9 @@ class DocumentService:
                         i for i in conversation.document_ids if i != document_id
                     ]
             session.commit()
-        try:
-            self.path(document).unlink(missing_ok=True)
+        self.files.delete(self._key(document))
+        if document.extension in TABLE_EXTENSIONS:
             self.tables.delete(document_id)
-        except OSError:  # Windows refuses while the file is being parsed or downloaded
-            logger.warning("Could not delete %s", self.path(document))
 
     def _delete_chunks(self, session, document_id: str) -> None:
         ids = list(session.scalars(select(Chunk.id).where(Chunk.document_id == document_id)))
@@ -198,12 +258,17 @@ class DocumentService:
     # ---- background indexing -------------------------------------------------------------
 
     def _ingest(self, document_id: str) -> None:
+        with self._indexing:
+            self._ingest_one(document_id)
+
+    def _ingest_one(self, document_id: str) -> None:
         try:
             with self.sessions() as session:
                 document = session.get(Document, document_id)
                 if document is None:  # deleted while it was queued
                     return
                 document.status = "processing"
+                session.merge(IndexingJob(document_id=document_id, started_at=now()))
                 session.commit()
             self._index_document(document)
         except AppError as error:
@@ -249,16 +314,7 @@ class DocumentService:
             current.page_count = sum(page.number is not None for page in pages)
             current.chunk_count = len(chunks)
             current.embedding_model = self.embedder.name
-            session.flush()
-            # Index before committing: search ignores ids missing from the database, but a
-            # document marked ready must already be searchable.
-            ids = [chunk.id for chunk in chunks]
-            self.index.add(ids, vectors)
-            try:
-                session.commit()
-            except BaseException:
-                self.index.remove(ids)
-                raise
+            session.commit()
 
     def _fail(self, document_id: str, message: str) -> None:
         with self.sessions() as session:

@@ -1,14 +1,30 @@
 import io
+import shutil
+from datetime import timedelta
 
 import docx
 import pytest
 from fastapi.testclient import TestClient
 from reportlab.pdfgen.canvas import Canvas
+from sqlalchemy import select
 
+from app.db import FilePart, IndexingJob, new_id, now
 from app.errors import ParseError
 from app.main import create_app
 from app.services import parsers
+from app.services.storage import LocalFiles
 from tests.fakes import HashEmbedder, wait_for
+
+
+def stored_files(client):
+    """Names of the uploads that are kept, wherever this configuration keeps them."""
+    files = client.app.state.documents.files
+    if isinstance(files, LocalFiles):
+        return {p.name for p in files.root.glob("uploads/*")} | {
+            p.name for p in files.root.glob("tmp/*")
+        }
+    with files.sessions() as session:
+        return set(session.scalars(select(FilePart.key).where(FilePart.number == 0)))
 
 
 def make_pdf(*pages):
@@ -73,7 +89,7 @@ def test_upload_rejections(client):
     assert post("run.exe", b"x").status_code == 415
     assert post("empty.txt", b"").status_code == 422
     assert post("big.txt", b"x" * (1024 * 1024 + 1)).status_code == 413
-    assert list(client.app.state.documents.upload_dir.iterdir()) == []
+    assert stored_files(client) == set()
     assert client.get("/api/documents").json() == []
 
 
@@ -82,7 +98,7 @@ def test_same_content_is_stored_once(client, upload):
     response = client.post("/api/documents", files={"file": ("b.txt", b"identical")})
     assert response.status_code == 200
     assert response.json()["id"] == first["id"]
-    assert len(list(client.app.state.documents.upload_dir.iterdir())) == 1
+    assert len(stored_files(client)) == 1
 
 
 def test_path_in_filename_is_ignored(upload):
@@ -103,7 +119,7 @@ def test_delete_removes_file_chunks_and_search_entries(client, upload, settings)
     assert client.delete(f"/api/documents/{document['id']}").status_code == 204
     sources = client.app.state.chat.retriever.retrieve("zebra facts", None)
     assert [s.document_name for s in sources] == ["kept.txt"]
-    assert len(list(client.app.state.documents.upload_dir.iterdir())) == 1
+    assert len(stored_files(client)) == 1
     assert client.delete(f"/api/documents/{document['id']}").status_code == 404
 
 
@@ -115,9 +131,68 @@ def test_library_survives_restart_and_model_change(settings, llm):
 
     with TestClient(create_app(settings, HashEmbedder(), llm)) as client:
         assert client.get("/api/documents").json()[0]["status"] == "ready"
-        index = client.app.state.documents.index
-        assert index.search(HashEmbedder().embed(["zebra"])[0], [1], 5) == [1]
+        [source] = client.app.state.chat.retriever.retrieve("zebra", None)
+        assert source.text == "zebra"
 
     with TestClient(create_app(settings, HashEmbedder("other"), llm)) as client:
+        if settings.serverless:  # nothing runs between requests, so it has to be asked for
+            assert "model changed" in wait_for(client, document["id"])["error"]
+            client.post(f"/api/documents/{document['id']}/retry")
         assert wait_for(client, document["id"])["status"] == "ready"
         assert client.app.state.documents.get(document["id"]).embedding_model == "other"
+
+
+def send_parts(client, name, *parts, announced=None):
+    upload_id = new_id()
+    for number, part in enumerate(parts):
+        response = client.put(f"/api/documents/parts/{upload_id}/{number}", content=part)
+        assert response.status_code == 204
+    body = {"name": name, "parts": announced or len(parts)}
+    return client.post(f"/api/documents/parts/{upload_id}", json=body)
+
+
+def test_large_files_can_be_sent_in_parts(client):
+    response = send_parts(client, "long.txt", b"The launch ", b"code ", b"is 42.")
+    assert response.status_code == 201
+    document = wait_for(client, response.json()["id"])
+    assert document["status"] == "ready"
+    file = client.get(f"/api/documents/{document['id']}/file")
+    assert file.content == b"The launch code is 42."
+    assert send_parts(client, "copy.txt", b"The launch code is 42.").status_code == 200
+    with client.app.state.documents.sessions() as session:
+        partial = select(FilePart.key).where(FilePart.key.startswith("partial/"))
+        assert session.scalars(partial).all() == []
+
+
+def test_incomplete_or_oversized_parts_are_refused(client):
+    assert send_parts(client, "a.txt", b"one", announced=2).status_code == 400
+    assert send_parts(client, "b.txt", b"x" * 700_000, b"x" * 700_000).status_code == 413
+    assert client.put("/api/documents/parts/not-an-id/0", content=b"x").status_code == 422
+    assert client.get("/api/documents").json() == []
+
+
+def test_interrupted_indexing_is_reported_when_serverless(client, upload, settings):
+    settings.serverless = True
+    document = upload()
+    with client.app.state.documents.sessions() as session:
+        client.app.state.documents._load(session, document["id"]).status = "processing"
+        job = session.get(IndexingJob, document["id"])
+        session.commit()
+        assert client.get("/api/documents").json()[0]["status"] == "processing"
+        job.started_at = now() - timedelta(minutes=10)
+        session.commit()
+    [listed] = client.get("/api/documents").json()
+    assert listed["status"] == "failed"
+    assert "too long" in listed["error"]
+
+
+def test_files_survive_losing_the_local_cache(client, upload):
+    files = client.app.state.documents.files
+    if isinstance(files, LocalFiles):
+        pytest.skip("needs Postgres")
+    document = upload("sales.csv", b"Region,Amount\nNorth,10\n")
+    shutil.rmtree(files.cache.root)
+    file = client.get(f"/api/documents/{document['id']}/file")
+    assert file.content == b"Region,Amount\nNorth,10\n"
+    [table] = client.get(f"/api/documents/{document['id']}/tables").json()
+    assert table["rows"] == [["North", 10]]

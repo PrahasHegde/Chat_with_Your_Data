@@ -10,6 +10,8 @@ export interface AppInfo {
   models: string[];
   extensions: string[];
   max_upload_mb: number;
+  /** Larger files must be sent in parts of at most this size. */
+  upload_part_bytes: number | null;
   ocr_available: boolean;
 }
 

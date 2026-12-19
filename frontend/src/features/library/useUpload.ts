@@ -22,7 +22,7 @@ export function useUpload() {
           continue;
         }
         try {
-          const { document, created } = await api.uploadDocument(file);
+          const { document, created } = await api.uploadDocument(file, info?.upload_part_bytes);
           if (!created) toast(`${file.name} is already in your library as ${document.name}.`);
         } catch (error) {
           toast(`${file.name}: ${(error as Error).message}`, "error");

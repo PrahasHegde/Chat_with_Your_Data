@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 from dotenv import load_dotenv
-from pydantic import BeforeValidator, Field
+from pydantic import AliasChoices, BeforeValidator, Field
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,11 +25,19 @@ StringList = Annotated[list[str], NoDecode, BeforeValidator(_split)]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=ENV_FILE, env_ignore_empty=True, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE, env_ignore_empty=True, extra="ignore", populate_by_name=True
+    )
 
     host: str = "127.0.0.1"
     port: int = 8010
     data_dir: Path = ROOT / "data"
+    # A Postgres address. Empty means SQLite and plain files in data_dir.
+    database_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL")
+    )
+    # Set by vercel_app.py: work must finish with the request that started it.
+    serverless: bool = False
     frontend_dist: Path = ROOT / "frontend" / "dist"
 
     # Required when listening beyond this machine. Empty means no sign-in.
@@ -45,6 +53,7 @@ class Settings(BaseSettings):
 
     # Ingestion
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    models_dir: Path | None = None  # where the model is kept; empty means data_dir/models
     max_upload_mb: int = 50
     chunk_size: int = 1000
     chunk_overlap: int = 150
@@ -56,6 +65,10 @@ class Settings(BaseSettings):
     retrieval_candidates: int = 24
     # When everything in scope fits in this many characters, send all of it instead of searching.
     full_context_chars: int = 16_000
+
+    @property
+    def models_path(self) -> Path:
+        return self.models_dir or self.data_dir / "models"
 
 
 @lru_cache

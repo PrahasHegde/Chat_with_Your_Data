@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "sh deploy/vercel-build.sh",
+  "functions": {
+    "index.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{data/**,deploy/**,frontend/node_modules/**,frontend/src/**,frontend/public/**,backend/tests/**,backend/models/**/.cache/**,pipeline_flow.png}"
+    }
+  }
+}

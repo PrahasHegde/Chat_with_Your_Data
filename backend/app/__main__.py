@@ -1,6 +1,6 @@
 """Run the app with `python -m app`.
 
-Always a single process: the vector index and the indexing queue live in memory.
+Always a single process: the indexing queue lives in memory.
 """
 
 import sys

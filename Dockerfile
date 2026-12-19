@@ -13,16 +13,13 @@ RUN useradd --create-home app && install -d -o app -g app /data /opt/models
 
 WORKDIR /srv/backend
 COPY backend/requirements.txt backend/constraints.txt ./
-# The CPU build of torch avoids several gigabytes of unused GPU libraries.
-RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt \
-    --extra-index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
 USER app
-# Ship the embedding model, so starting does not depend on downloading it.
-ENV HF_HOME=/opt/models
-RUN python -c "from sentence_transformers import SentenceTransformer as S; S('sentence-transformers/all-MiniLM-L6-v2')"
-
 COPY backend/app ./app
+# Ship the embedding model, so starting does not depend on downloading it.
+ENV MODELS_DIR=/opt/models
+RUN python -m app.services.embeddings
 COPY --from=frontend /build/dist /srv/frontend/dist
 
 ENV HOST=0.0.0.0 PORT=8010 DATA_DIR=/data PYTHONUNBUFFERED=1
