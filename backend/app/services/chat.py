@@ -157,6 +157,7 @@ class ChatService:
 
     def ask(self, conversation_id: str, question: str, model: str | None) -> Turn:
         """Record a question and return the turn to pass to `answer`."""
+        question = question.replace("\x00", "")  # Postgres cannot store these
         with self.sessions() as session:
             conversation = self._load(session, conversation_id)
             turn = self._turn(conversation, conversation.messages, question, model)
@@ -309,7 +310,7 @@ class ChatService:
         ]
 
     def _save(self, turn: Turn, parts: list[str], sources: list[Source]) -> Message | None:
-        content = "".join(parts).strip()
+        content = "".join(parts).replace("\x00", "").strip()
         if not content:
             return None
         with self.sessions() as session:

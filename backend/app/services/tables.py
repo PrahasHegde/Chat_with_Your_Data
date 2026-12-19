@@ -6,7 +6,6 @@ written by the model, in a connection that can only read the tables it was given
 
 import logging
 import math
-import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -18,6 +17,7 @@ import duckdb
 
 from app.errors import ParseError
 from app.schemas import Column, QueryResult, TablePreview
+from app.services.storage import FileStore
 
 logger = logging.getLogger(__name__)
 
@@ -44,20 +44,19 @@ class TableRef:
 
 
 class TableStore:
-    def __init__(self, directory: Path):
-        self.directory = directory
-        directory.mkdir(parents=True, exist_ok=True)
+    def __init__(self, files: FileStore):
+        self.files = files
 
-    def _path(self, document_id: str) -> Path:
-        return self.directory / f"{document_id}.duckdb"
+    @staticmethod
+    def _key(document_id: str) -> str:
+        return f"tables/{document_id}.duckdb"
 
     # ---- importing -----------------------------------------------------------------------
 
     def build(self, document_id: str, source: Path, extension: str, filename: str) -> list[str]:
         """Import a file and return a description of each table in it."""
         stem = _identifier(Path(filename).stem)
-        temporary = self._path(document_id).with_suffix(".tmp")
-        temporary.unlink(missing_ok=True)
+        temporary = self.files.scratch()
         try:
             with duckdb.connect(str(temporary)) as db:
                 if extension == ".csv":
@@ -71,20 +70,21 @@ class TableStore:
                 db.execute("CREATE SCHEMA meta")
                 db.execute("CREATE TABLE meta.descriptions (name VARCHAR, description VARCHAR)")
                 db.executemany("INSERT INTO meta.descriptions VALUES (?, ?)", described)
-            os.replace(temporary, self._path(document_id))
+            self.files.put(self._key(document_id), temporary)
         finally:
             temporary.unlink(missing_ok=True)
         return [f"Table {name} in {filename}. {text}" for name, text in described]
 
     def delete(self, document_id: str) -> None:
-        self._path(document_id).unlink(missing_ok=True)
+        self.files.delete(self._key(document_id))
 
     # ---- reading -------------------------------------------------------------------------
 
     def preview(self, document_id: str) -> list[TablePreview]:
-        if not self._path(document_id).exists():
+        path = self.files.fetch(self._key(document_id))
+        if path is None:
             return []
-        with duckdb.connect(str(self._path(document_id)), read_only=True) as db:
+        with duckdb.connect(str(path), read_only=True) as db:
             previews = []
             for name in _table_names(db):
                 table = _quote(name)
@@ -97,7 +97,14 @@ class TableStore:
 
     def open(self, documents: list[tuple[str, str]]) -> "TableSession":
         """Open the tables of the given (id, name) documents for querying."""
-        return TableSession([(i, n, p) for i, n in documents if (p := self._path(i)).exists()])
+        return TableSession(
+            [
+                (document_id, name, path)
+                for document_id, name in documents
+                if Path(name).suffix.lower() in EXTENSIONS
+                and (path := self.files.fetch(self._key(document_id)))
+            ]
+        )
 
 
 class TableSession:

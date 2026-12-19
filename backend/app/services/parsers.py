@@ -84,7 +84,7 @@ def parse_pdf(path: Path, options: ParseOptions) -> list[Page]:
             if len(content.strip()) > len(texts[i].strip()):
                 texts[i] = content
     elif not any(content.strip() for content in texts):
-        raise ParseError("This PDF is a scan. Install Tesseract OCR to read scanned pages.")
+        raise ParseError("This PDF is a scan. Reading it needs Tesseract OCR installed.")
     return [Page(content, number) for number, content in enumerate(texts, start=1)]
 
 

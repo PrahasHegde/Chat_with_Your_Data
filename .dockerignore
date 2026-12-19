@@ -2,6 +2,8 @@
 .git
 .venv
 data
+backend/models
+.vercel
 **/node_modules
 **/dist
 **/__pycache__

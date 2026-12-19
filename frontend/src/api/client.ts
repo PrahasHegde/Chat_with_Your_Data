@@ -50,6 +50,22 @@ async function* answer(path: string, body: unknown, signal: AbortSignal) {
   yield* readEvents(response.body!) as AsyncGenerator<AnswerEvent>;
 }
 
+function uploadWhole(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request("/documents", { method: "POST", body: form });
+}
+
+async function uploadInParts(file: File, partBytes: number) {
+  const path = `/documents/parts/${crypto.randomUUID().replaceAll("-", "")}`;
+  const parts = Math.ceil(file.size / partBytes);
+  for (let number = 0; number < parts; number++) {
+    const body = file.slice(number * partBytes, (number + 1) * partBytes);
+    await request(`${path}/${number}`, { method: "PUT", body });
+  }
+  return request(path, send("POST", { name: file.name, parts }));
+}
+
 export const api = {
   session: () => json<Session>("/session"),
   signIn: (password: string) => json<Session>("/session", send("POST", { password })),
@@ -58,10 +74,11 @@ export const api = {
   info: () => json<AppInfo>("/info"),
 
   documents: () => json<Document[]>("/documents"),
-  uploadDocument: async (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    const response = await request("/documents", { method: "POST", body: form });
+  uploadDocument: async (file: File, partBytes: number | null = null) => {
+    const response =
+      partBytes && file.size > partBytes
+        ? await uploadInParts(file, partBytes)
+        : await uploadWhole(file);
     return { document: (await response.json()) as Document, created: response.status === 201 };
   },
   retryDocument: (id: string) => json<Document>(`/documents/${id}/retry`, { method: "POST" }),

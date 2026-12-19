@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class ORMModel(BaseModel):
@@ -112,4 +112,11 @@ class AppInfo(BaseModel):
     models: list[str]
     extensions: list[str]
     max_upload_mb: int
+    # Files larger than this must be sent in parts of at most this size.
+    upload_part_bytes: int | None
     ocr_available: bool
+
+
+class PartsUploaded(BaseModel):
+    name: str
+    parts: int = Field(ge=1)

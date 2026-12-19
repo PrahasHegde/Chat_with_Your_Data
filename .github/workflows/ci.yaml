@@ -10,6 +10,13 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 15
     defaults:
       run:
         working-directory: backend
@@ -21,9 +28,16 @@ jobs:
           cache: pip
           cache-dependency-path: backend/constraints.txt
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: pip install -r requirements-dev.txt -c constraints.txt --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements-dev.txt -c constraints.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+      - name: pytest, set up as on Vercel
+        run: pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+      - uses: astral-sh/setup-uv@v6
+      - name: Check that the requirements for Vercel are up to date
+        run: sh ../deploy/vercel-requirements.sh && git diff --exit-code ../requirements.txt
 
   frontend:
     runs-on: ubuntu-latest
