@@ -4,6 +4,7 @@ import type { Message } from "@/api/types";
 import { useFeedback } from "@/components/Feedback";
 import { IconButton } from "@/components/IconButton";
 import { Answer } from "./Answer";
+import { QUESTION } from "./useStickToBottom";
 
 interface Props {
   message: Message;
@@ -16,7 +17,10 @@ export function MessageRow({ message, onRegenerate }: Props) {
 
   if (message.role === "user") {
     return (
-      <div className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-raised px-4 py-2.5 wrap-anywhere whitespace-pre-wrap">
+      <div
+        {...{ [QUESTION]: true }}
+        className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-raised px-4 py-2.5 wrap-anywhere whitespace-pre-wrap"
+      >
         {message.content}
       </div>
     );

@@ -1,13 +1,22 @@
 import { Upload } from "lucide-react";
 import { useDocuments, useInfo } from "@/api/queries";
+import type { Document } from "@/api/types";
 import { isSpreadsheet } from "@/features/data/format";
 import { UploadButton } from "@/features/library/UploadButton";
 
-const STARTERS = [
-  "What are the key points?",
-  "List the important dates and figures",
-  "Which questions does this leave open?",
-];
+/** Questions about the newest documents, by name so that the right ones are searched. */
+function starters(documents: Document[]): string[] {
+  const name = (d: Document) => d.name.slice(0, d.name.length - d.extension.length);
+  const newest = [...documents].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const [text, second] = newest.filter((d) => !isSpreadsheet(d.extension));
+  const sheet = newest.find((d) => isSpreadsheet(d.extension));
+  return [
+    text && `Summarise ${name(text)}`,
+    text && `Which rules, dates and amounts in ${name(text)} should I know about?`,
+    sheet && `What stands out in ${name(sheet)}?`,
+    second && `Summarise ${name(second)}`,
+  ].filter((question) => question !== undefined);
+}
 
 export function Welcome({ onAsk }: { onAsk: (question: string) => void }) {
   const { data: documents, isSuccess } = useDocuments();
@@ -38,9 +47,6 @@ export function Welcome({ onAsk }: { onAsk: (question: string) => void }) {
   }
 
   const ready = documents.filter((d) => d.status === "ready");
-  const starters = ready.some((d) => isSpreadsheet(d.extension))
-    ? ["What is in my spreadsheets?", "Show the totals for each category", ...STARTERS.slice(0, 1)]
-    : STARTERS;
   return (
     <div className="m-auto w-full max-w-xl py-10">
       <h1 className="text-3xl font-semibold tracking-tight text-balance">
@@ -48,7 +54,7 @@ export function Welcome({ onAsk }: { onAsk: (question: string) => void }) {
       </h1>
       {ready.length > 0 && (
         <ul className="mt-6 divide-y divide-line border-y border-line">
-          {starters.map((question) => (
+          {starters(ready).map((question) => (
             <li key={question}>
               <button
                 type="button"

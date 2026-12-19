@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import { describe, expect, it } from "vitest";
 import type { Source } from "@/api/types";
-import { citationNumber, citedSources, remarkCitations } from "./citations";
+import { citationNumber, citedSources, groupByDocument, remarkCitations } from "./citations";
 
 const source = (index: number): Source => ({
   index,
@@ -43,4 +43,11 @@ describe("citations", () => {
     expect(citationNumber("#source-12")).toBe(12);
     expect(citationNumber("https://example.com")).toBeNull();
   });
+});
+
+it("groups sources by document, keeping calculations apart", () => {
+  const from = (index: number, document_id: string, query?: unknown) =>
+    ({ index, document_id, query }) as Source;
+  const groups = groupByDocument([from(3, "a"), from(2, "b"), from(1, "a"), from(4, "a", {})]);
+  expect(groups.map((group) => group.map((s) => s.index))).toEqual([[1, 3], [2], [4]]);
 });

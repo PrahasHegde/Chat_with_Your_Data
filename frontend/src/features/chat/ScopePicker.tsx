@@ -47,7 +47,7 @@ export function ScopePicker({ documents, value, onChange, disabled }: Props) {
         disabled={disabled}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-8 max-w-full items-center gap-1.5 rounded-md px-2 text-sm text-muted hover:bg-raised hover:text-ink disabled:opacity-50"
+        className="flex h-8 max-w-full pointer-coarse:h-10 items-center gap-1.5 rounded-md px-2 text-sm text-muted hover:bg-raised hover:text-ink disabled:opacity-50"
       >
         <Files size={15} className="shrink-0" aria-hidden />
         <span className="truncate">{label}</span>
@@ -56,7 +56,7 @@ export function ScopePicker({ documents, value, onChange, disabled }: Props) {
       {open && (
         <fieldset className="absolute bottom-10 left-0 z-20 max-h-72 w-72 max-w-[80vw] overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-lg">
           <legend className="sr-only">Documents to search</legend>
-          <label className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-raised">
+          <label className="flex items-center gap-2.5 rounded-md px-2 py-1.5 pointer-coarse:py-2.5 text-sm font-medium hover:bg-raised">
             <input
               type="checkbox"
               checked={value === null}
@@ -69,7 +69,7 @@ export function ScopePicker({ documents, value, onChange, disabled }: Props) {
           {documents.map(({ id, name }) => (
             <label
               key={id}
-              className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-raised"
+              className="flex items-center gap-2.5 rounded-md px-2 py-1.5 pointer-coarse:py-2.5 text-sm hover:bg-raised"
             >
               <input
                 type="checkbox"

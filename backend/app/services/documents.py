@@ -9,7 +9,6 @@ from pathlib import Path
 from threading import Lock
 from typing import BinaryIO
 
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
@@ -17,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import Settings
 from app.db import Chunk, Conversation, Document, IndexingJob, new_id, now
 from app.errors import AppError, Conflict, NotFound, ParseError, TooLarge, UnsupportedType
-from app.services import parsers
+from app.services import chunking, parsers
 from app.services.embeddings import Embedder
 from app.services.storage import FileStore, PartialUploads
 from app.services.tables import EXTENSIONS as TABLE_EXTENSIONS
@@ -53,9 +52,9 @@ class DocumentService:
         self.tesseract = (
             parsers.find_tesseract(settings.tesseract_cmd) if settings.ocr_enabled else None
         )
-        self._splitter = RecursiveCharacterTextSplitter(
-            chunk_size=settings.chunk_size, chunk_overlap=settings.chunk_overlap
-        )
+        self._chunker = chunking.Chunker(settings.chunk_size, settings.chunk_overlap)
+        # Documents indexed in another way are not comparable and have to be indexed again.
+        self.index_version = f"{embedder.name}#{chunking.VERSION}"
         # One worker: parsing and embedding are CPU-bound and already use every core.
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ingest")
         self._indexing = Lock()  # the same limit for serverless requests, which skip the worker
@@ -65,14 +64,12 @@ class DocumentService:
     def start(self) -> None:
         """Resume work a previous run did not finish."""
         if self.settings.serverless:
-            self._reject_other_models()
-            return
+            return  # nothing runs between requests; see `list_all`
         with self.sessions() as session:
             documents = session.scalars(select(Document).order_by(Document.created_at)).all()
             pending = []
             for document in documents:
-                # Vectors from different models are not comparable, so re-index after a change.
-                current = document.embedding_model == self.embedder.name
+                current = document.embedding_model == self.index_version
                 if document.status != "failed" and not (document.status == "ready" and current):
                     document.status = "queued"
                     pending.append(document.id)
@@ -82,15 +79,28 @@ class DocumentService:
         for document_id in pending:
             self._worker.submit(self._ingest, document_id)
 
-    def _reject_other_models(self) -> None:
-        """Nothing runs outside requests here, so leave re-indexing to the user."""
-        with self.sessions() as session:
-            session.execute(
-                update(Document)
-                .where(Document.status == "ready", Document.embedding_model != self.embedder.name)
-                .values(status="failed", error="The embedding model changed. Index this again.")
-            )
-            session.commit()
+    def _update_outdated(self, session, defer: Defer) -> None:
+        """Index one document again after an update of the app changed how that is done."""
+        waiting = session.scalar(
+            select(func.count()).where(Document.status.in_(("queued", "processing")))
+        )
+        outdated = session.scalar(
+            select(Document.id)
+            .where(Document.status == "ready", Document.embedding_model != self.index_version)
+            .limit(1)
+        )
+        if waiting or outdated is None:
+            return
+        claimed = session.execute(
+            update(Document)
+            .where(Document.id == outdated, Document.status == "ready")
+            .values(status="queued")
+        )
+        if claimed.rowcount:  # otherwise another request was first
+            session.merge(IndexingJob(document_id=outdated, started_at=now()))
+        session.commit()
+        if claimed.rowcount:
+            self._schedule(outdated, defer)
 
     def _fail_interrupted(self, session) -> None:
         started = func.coalesce(IndexingJob.started_at, Document.created_at)
@@ -127,10 +137,11 @@ class DocumentService:
 
     # ---- queries -------------------------------------------------------------------------
 
-    def list_all(self) -> list[Document]:
+    def list_all(self, defer: Defer) -> list[Document]:
         with self.sessions() as session:
             if self.settings.serverless:
                 self._fail_interrupted(session)
+                self._update_outdated(session, defer)
             return list(session.scalars(select(Document).order_by(Document.created_at.desc())))
 
     def get(self, document_id: str) -> Document:
@@ -286,12 +297,10 @@ class DocumentService:
         else:
             options = parsers.ParseOptions(tesseract=self.tesseract)
             pages = parsers.parse(path, extension, options)
-        pieces = [
-            (page.number, piece)
-            for page in pages
-            for piece in self._splitter.split_text(page.text.replace("\x00", ""))
-        ]
-        vectors = self.embedder.embed([piece for _, piece in pieces])
+        pieces = [(page.number, piece) for page in pages for piece in self._chunker.split(page)]
+        # The name often says what a passage is about when the passage itself does not.
+        title = Path(document.name).stem
+        vectors = self.embedder.embed([f"{title}\n{piece}" for _, piece in pieces])
 
         with self.sessions() as session:
             current = session.get(Document, document.id)
@@ -313,7 +322,7 @@ class DocumentService:
             current.status, current.error = "ready", None
             current.page_count = sum(page.number is not None for page in pages)
             current.chunk_count = len(chunks)
-            current.embedding_model = self.embedder.name
+            current.embedding_model = self.index_version
             session.commit()
 
     def _fail(self, document_id: str, message: str) -> None:

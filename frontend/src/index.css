@@ -52,7 +52,7 @@
 
 @layer base {
   body {
-    @apply bg-canvas font-sans text-ink antialiased;
+    @apply overscroll-none bg-canvas font-sans text-ink antialiased;
   }
   button:not(:disabled),
   summary,
@@ -66,6 +66,19 @@
   ::selection {
     background: var(--mark);
     color: var(--on-mark);
+  }
+}
+
+/* Safari zooms in on fields with smaller text, and does not zoom back out. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  input[type="checkbox"] {
+    height: 1.15rem;
+    width: 1.15rem;
   }
 }
 

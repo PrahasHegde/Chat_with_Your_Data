@@ -176,7 +176,7 @@ function ChatLink({
           download
           aria-label={`Export ${title}`}
           title="Export as Markdown"
-          className="grid size-7 place-items-center rounded-md text-muted hover:text-ink"
+          className="grid size-7 place-items-center pointer-coarse:size-10 rounded-md text-muted hover:text-ink"
         >
           <Download size={17} aria-hidden />
         </a>

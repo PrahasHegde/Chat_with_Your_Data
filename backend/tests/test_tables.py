@@ -151,7 +151,7 @@ def test_question_is_answered_from_a_corrected_query(client, upload, conversatio
         "The total is 60.5 [1].",
     )
     result = events(ask(client, conversation, "What is the total?"))
-    source = result[0][1][0]
+    source = dict(result)["sources"][0]
     assert source["query"]["rows"] == [[60.5]]
     assert source["document_id"] == document["id"]
     assert "That failed" in llm.calls[1][0][-1].content
@@ -162,9 +162,18 @@ def test_question_is_answered_from_a_corrected_query(client, upload, conversatio
 def test_failed_calculation_is_admitted_not_guessed(client, upload, conversation):
     upload("sales.csv", CSV)
     llm = script(client, "SELECT nope", "SELECT nope", "It could not be computed.")
-    sources = events(ask(client, conversation, "Total?"))[0][1]
+    sources = dict(events(ask(client, conversation, "Total?")))["sources"]
     assert all(source["query"] is None for source in sources)
     assert "could not be computed" in llm.calls[2][0][-1].content
+
+
+def test_calculations_are_skipped_when_not_needed(client, upload, conversation):
+    upload("sales.csv", CSV)
+    llm = script(client, "It lists sales [1].")
+    llm.plan = '{"kind": "lookup", "searches": ["sales"], "spreadsheets": false}'
+    result = events(ask(client, conversation, "What is this file?"))
+    assert result[0] == ("status", {"stage": "searching", "searches": ["sales"]})
+    assert len(llm.calls) == 1
 
 
 def test_text_only_chats_skip_planning(client, upload, conversation, llm):

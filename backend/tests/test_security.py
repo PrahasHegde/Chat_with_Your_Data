@@ -103,6 +103,9 @@ def test_frontend_headers_and_paths(settings, llm):
         assert "default-src 'self'" in page.headers["content-security-policy"]
         assert page.headers["cache-control"] == "no-cache"
         assert "immutable" in client.get("/assets/a-123.js").headers["cache-control"]
+        script = client.get("/assets/a-123.js")
+        assert (script.text, script.headers["content-encoding"]) == ("1", "gzip")
+        assert "javascript" in script.headers["content-type"]
         assert "secret" not in client.get("/..%2fsecret.txt").text
         assert client.get("/api/nope").status_code == 404
 

@@ -45,9 +45,14 @@ class Settings(BaseSettings):
     # Public host names, such as chat.example.com. This machine's own names always work.
     allowed_hosts: StringList = []
 
-    # LLM. The first model is the default; the last one also rewrites follow-up questions.
+    # LLM. The first model is the default and the last one, ideally small, prepares searches.
+    # When a model is at its rate limit, the others stand in.
     llm_provider: str = "groq"
-    llm_models: StringList = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    llm_models: StringList = [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b",
+    ]
     llm_temperature: float = 0.0
     history_turns: int = 3
 
@@ -61,8 +66,11 @@ class Settings(BaseSettings):
     tesseract_cmd: str | None = None
 
     # Retrieval
+    # How many of the best matches are read together with the text around them.
     retrieval_k: int = 6
     retrieval_candidates: int = 24
+    # How much text to answer a question from.
+    context_chars: int = 11_000
     # When everything in scope fits in this many characters, send all of it instead of searching.
     full_context_chars: int = 16_000
 

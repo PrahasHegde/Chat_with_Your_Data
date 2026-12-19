@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { QueryResult } from "@/api/types";
+import { Select } from "@/components/Select";
 import { BarChart } from "./BarChart";
 import { chooseChart, points } from "./chart";
 import { DataTable } from "./DataTable";
@@ -28,18 +29,18 @@ export function ResultCard({ result, onOpen }: { result: QueryResult; onOpen: ()
         <figcaption className="mb-4 flex items-center justify-between gap-3 text-sm font-medium">
           {title}
           {chart.measures.length > 1 && (
-            <select
+            <Select
               aria-label="Figure to show"
               value={measure}
               onChange={(event) => setChosen(Number(event.target.value))}
-              className="max-w-40 rounded-md border border-line bg-surface px-1.5 py-1 font-normal"
+              className="max-w-40 rounded-md border border-line bg-surface py-1 pl-2 font-normal"
             >
               {chart.measures.map((i) => (
                 <option key={i} value={i}>
                   {columns[i]!.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </figcaption>
         <Chart

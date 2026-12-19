@@ -57,7 +57,10 @@ function uploadWhole(file: File) {
 }
 
 async function uploadInParts(file: File, partBytes: number) {
-  const path = `/documents/parts/${crypto.randomUUID().replaceAll("-", "")}`;
+  // Not crypto.randomUUID: it is missing when the app is opened over plain HTTP.
+  const bytes = [...crypto.getRandomValues(new Uint8Array(16))];
+  const uploadId = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const path = `/documents/parts/${uploadId}`;
   const parts = Math.ceil(file.size / partBytes);
   for (let number = 0; number < parts; number++) {
     const body = file.slice(number * partBytes, (number + 1) * partBytes);

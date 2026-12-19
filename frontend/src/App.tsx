@@ -1,9 +1,11 @@
-import { Menu } from "lucide-react";
+import { Menu, SquarePen } from "lucide-react";
 import { useState } from "react";
-import { Route, Routes } from "react-router";
-import { useInfo } from "@/api/queries";
+import { Route, Routes, useMatch, useNavigate } from "react-router";
+import { useConversation, useInfo } from "@/api/queries";
+import { APP_NAME } from "@/brand";
 import { IconButton } from "@/components/IconButton";
 import { Sidebar } from "@/components/Sidebar";
+import { useBackToClose } from "@/components/useBackToClose";
 import { ChatPage } from "@/features/chat/ChatPage";
 import { DropZone } from "@/features/library/DropZone";
 import { SourcePanel } from "@/features/sources/SourcePanel";
@@ -11,10 +13,11 @@ import { SourcePanel } from "@/features/sources/SourcePanel";
 export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { isError, refetch } = useInfo();
+  useBackToClose(menuOpen, () => setMenuOpen(false), "(width < 64rem)");
 
   return (
     <DropZone>
-      <div className="flex h-dvh overflow-hidden">
+      <div className="flex h-(--app-height,100dvh) overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
         {menuOpen && (
           <div
             className="fixed inset-0 z-30 bg-black/40 lg:hidden"
@@ -23,7 +26,7 @@ export function App() {
         )}
         <div
           onKeyDown={(event) => event.key === "Escape" && setMenuOpen(false)}
-          className={`fixed inset-y-0 left-0 z-30 w-72 shrink-0 border-r border-line bg-canvas transition-[translate,visibility] lg:visible lg:static lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-30 w-[min(20rem,88vw)] shrink-0 border-r border-line bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] transition-[translate,visibility] lg:visible lg:static lg:w-72 lg:pl-0 lg:translate-x-0 ${
             menuOpen ? "" : "invisible -translate-x-full"
           }`}
         >
@@ -31,9 +34,7 @@ export function App() {
         </div>
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center px-2 lg:hidden">
-            <IconButton icon={Menu} label="Open menu" onClick={() => setMenuOpen(true)} />
-          </header>
+          <MobileHeader onMenu={() => setMenuOpen(true)} />
           {isError && (
             <p
               role="alert"
@@ -55,5 +56,22 @@ export function App() {
         <SourcePanel />
       </div>
     </DropZone>
+  );
+}
+
+function MobileHeader({ onMenu }: { onMenu: () => void }) {
+  const id = useMatch("/c/:id")?.params.id;
+  const { data: conversation } = useConversation(id);
+  const navigate = useNavigate();
+  return (
+    <header className="shrink-0 border-b border-line pt-[env(safe-area-inset-top)] lg:hidden">
+      <div className="flex h-12 items-center gap-1 px-2">
+        <IconButton icon={Menu} label="Open menu" onClick={onMenu} />
+        <span className="min-w-0 flex-1 truncate px-1 font-medium">
+          {conversation?.title ?? APP_NAME}
+        </span>
+        {id && <IconButton icon={SquarePen} label="New chat" onClick={() => navigate("/")} />}
+      </div>
+    </header>
   );
 }

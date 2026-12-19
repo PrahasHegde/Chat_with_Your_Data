@@ -30,6 +30,10 @@ TIMEOUT_SECONDS = 15
 MAX_LISTED_VALUES = 15
 
 
+def is_spreadsheet(filename: str) -> bool:
+    return Path(filename).suffix.lower() in EXTENSIONS
+
+
 class QueryError(Exception):
     """The SQL could not be run. The message is meant for the model, to correct it."""
 
@@ -102,8 +106,7 @@ class TableStore:
         return TableSession(
             (document_id, name, path)
             for document_id, name in documents
-            if Path(name).suffix.lower() in EXTENSIONS
-            and (path := self.files.fetch(self._key(document_id)))
+            if is_spreadsheet(name) and (path := self.files.fetch(self._key(document_id)))
         )
 
 

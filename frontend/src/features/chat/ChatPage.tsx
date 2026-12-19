@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api } from "@/api/client";
@@ -12,13 +12,18 @@ import { Answer } from "./Answer";
 import { useAnswers } from "./AnswerProvider";
 import { Composer } from "./Composer";
 import { MessageRow } from "./MessageRow";
+import { NextQuestions } from "./NextQuestions";
+import { ProgressLine } from "./ProgressLine";
 import { useStickToBottom } from "./useStickToBottom";
 import { Welcome } from "./Welcome";
+
+/** "openai/gpt-oss-120b" without the part before the slash. */
+const modelName = (model: string) => model.split("/").at(-1);
 
 export function ChatPage() {
   const { id } = useParams();
   const { data: conversation, error, refetch } = useConversation(id);
-  const { live, ask, regenerate, stop } = useAnswers();
+  const { live, extras, ask, regenerate, stop } = useAnswers();
   const { data: info } = useInfo();
   const { toast } = useFeedback();
   const client = useQueryClient();
@@ -31,10 +36,11 @@ export function ChatPage() {
   const model = info?.models.find((m) => m === storedModel) ?? info?.models[0];
 
   const answer = id ? live[id] : undefined;
+  const extra = id ? extras[id] : undefined;
   const busy = answer !== undefined && answer.status !== "failed";
   const messages = conversation?.messages ?? [];
   const last = messages.at(-1);
-  const { scroller, pin } = useStickToBottom(id, [messages.length, answer]);
+  const { scroller, pin } = useStickToBottom(id, [messages.length, answer, extra]);
 
   const title = conversation?.title;
   useEffect(() => {
@@ -82,7 +88,7 @@ export function ChatPage() {
 
   return (
     <>
-      <div {...scroller} className="min-h-0 flex-1 overflow-y-auto">
+      <div {...scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 sm:px-6">
           {!id && <Welcome onAsk={send} />}
           {id && (
@@ -102,13 +108,20 @@ export function ChatPage() {
                   {answer.content ? (
                     <Answer content={answer.content} sources={answer.sources} streaming />
                   ) : (
-                    <p role="status" className="flex items-center gap-2.5 text-muted">
-                      <LoaderCircle size={17} className="animate-spin" aria-hidden />
-                      {answer.status === "searching"
-                        ? "Searching your documents…"
-                        : "Reading the relevant passages…"}
+                    <ProgressLine answer={answer} />
+                  )}
+                </div>
+              )}
+
+              {!busy && extra && last?.role === "assistant" && (
+                <div className="!mt-4 space-y-4">
+                  {extra.standIn && (
+                    <p className="text-sm text-muted">
+                      Answered by {modelName(extra.standIn)} because the chosen model is at its
+                      limit.
                     </p>
                   )}
+                  <NextQuestions questions={extra.questions} onAsk={send} />
                 </div>
               )}
 
@@ -137,7 +150,7 @@ export function ChatPage() {
         </div>
       </div>
 
-      <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 sm:px-6 sm:pb-6">
+      <div className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
         <Composer
           key={id ?? "new"}
           scope={id ? (conversation?.document_ids ?? null) : newScope}

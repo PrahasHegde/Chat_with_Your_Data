@@ -80,7 +80,18 @@ export interface ConversationDetail extends Conversation {
   messages: Message[];
 }
 
+/** What is being done before an answer can be written. */
+export interface Progress {
+  stage: "calculating" | "searching";
+  searches: string[];
+}
+
 export type AnswerEvent =
+  | { event: "status"; data: Progress }
+  /** Another model is answering because the chosen one is at its limit. */
+  | { event: "notice"; data: { model: string } }
+  /** Questions to ask next. */
+  | { event: "next"; data: string[] }
   | { event: "sources"; data: Source[] }
   | { event: "token"; data: string }
   | { event: "done"; data: Message }

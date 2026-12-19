@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { ApiError } from "@/api/client";
 import { App } from "@/App";
+import { fitAboveKeyboard } from "@/components/device";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { FeedbackProvider } from "@/components/Feedback";
 import { AnswerProvider } from "@/features/chat/AnswerProvider";
@@ -21,6 +22,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+fitAboveKeyboard();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
