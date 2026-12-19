@@ -1,0 +1,89 @@
+import { readEvents } from "./sse";
+import type {
+  AnswerEvent,
+  AppInfo,
+  Conversation,
+  ConversationDetail,
+  Document,
+  Session,
+  TablePreview,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** Fired when the server stops accepting this browser's session. */
+export const SIGNED_OUT = "signed-out";
+
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, init);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ApiError("The server can't be reached. Check that it is running.", 0);
+  }
+  if (response.ok) return response;
+  if (response.status === 401 && path !== "/session") window.dispatchEvent(new Event(SIGNED_OUT));
+  const body = await response.json().catch(() => null);
+  const detail = typeof body?.detail === "string" ? body.detail : null;
+  throw new ApiError(detail ?? "The server could not complete the request.", response.status);
+}
+
+const json = async <T>(path: string, init?: RequestInit): Promise<T> =>
+  (await request(path, init)).json();
+
+const send = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+async function* answer(path: string, body: unknown, signal: AbortSignal) {
+  const response = await request(path, { ...send("POST", body), signal });
+  yield* readEvents(response.body!) as AsyncGenerator<AnswerEvent>;
+}
+
+export const api = {
+  session: () => json<Session>("/session"),
+  signIn: (password: string) => json<Session>("/session", send("POST", { password })),
+  signOut: () => request("/session", { method: "DELETE" }),
+
+  info: () => json<AppInfo>("/info"),
+
+  documents: () => json<Document[]>("/documents"),
+  uploadDocument: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await request("/documents", { method: "POST", body: form });
+    return { document: (await response.json()) as Document, created: response.status === 201 };
+  },
+  retryDocument: (id: string) => json<Document>(`/documents/${id}/retry`, { method: "POST" }),
+  deleteDocument: (id: string) => request(`/documents/${id}`, { method: "DELETE" }),
+  tables: (id: string) => json<TablePreview[]>(`/documents/${id}/tables`),
+  documentUrl: (id: string, page?: number | null) =>
+    `/api/documents/${id}/file${page ? `#page=${page}&navpanes=0` : ""}`,
+
+  conversations: (search: string) =>
+    json<Conversation[]>(`/conversations?${new URLSearchParams({ q: search })}`),
+  exportUrl: (id: string) => `/api/conversations/${id}/export`,
+  conversation: (id: string) => json<ConversationDetail>(`/conversations/${id}`),
+  createConversation: (document_ids: string[] | null) =>
+    json<Conversation>("/conversations", send("POST", { document_ids })),
+  updateConversation: (
+    id: string,
+    changes: Partial<Pick<Conversation, "title" | "document_ids">>,
+  ) => json<Conversation>(`/conversations/${id}`, send("PATCH", changes)),
+  deleteConversation: (id: string) => request(`/conversations/${id}`, { method: "DELETE" }),
+
+  ask: (id: string, content: string, model: string | undefined, signal: AbortSignal) =>
+    answer(`/conversations/${id}/messages`, { content, model }, signal),
+  regenerate: (id: string, model: string | undefined, signal: AbortSignal) =>
+    answer(`/conversations/${id}/regenerate`, { model }, signal),
+};
