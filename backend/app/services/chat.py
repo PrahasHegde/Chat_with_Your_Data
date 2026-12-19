@@ -15,15 +15,13 @@ from app.config import Settings
 from app.db import Conversation, Message, now
 from app.errors import AppError, Conflict, NotFound
 from app.schemas import MessageOut, QueryResult, Source
+from app.services.export import CITATION, to_markdown, to_word
 from app.services.llm import LLM
 from app.services.planning import DocumentInfo, Plan, make_plan
 from app.services.retrieval import Retriever
 from app.services.tables import QueryError, TableStore, is_spreadsheet
 
 logger = logging.getLogger(__name__)
-
-# [1], [1, 2] and the 【1】 or 【1†source】 form that some models prefer.
-CITATION = re.compile(r"\[\d+(?:\s*,\s*\d+)*\]|【\s*\d+[^】]*】")
 
 ANSWER_PROMPT = """\
 You are Quillo, an assistant that answers questions about the user's documents. You get numbered \
@@ -40,10 +38,11 @@ user's case and say which rule you used, including what else counts towards it: 
 based, give the answer for each case.
 - If only part is covered, answer that part fully, then say in one sentence what is not covered. \
 If nothing is, say so in one or two sentences and name the closest thing the documents do cover.
+- What a source does not mention is unknown, not a no: write "not stated", also in tables.
 - If sources disagree, say so and give both.
 - Calculations were computed exactly from every row. Take figures from them as they are, and never \
-work out totals from example rows. The user also sees the result as a table or chart, so give the \
-finding and what stands out, not every row.
+work out totals from example rows or add a currency the data does not name. The user also sees \
+the result as a table or chart, so give the finding and what stands out, not every row.
 - Asked why, give the reasons the sources state. If there are none, say so, then say what the \
 figures do show about it, marked as an observation: for example whether a higher total comes from \
 more orders or from larger ones.
@@ -52,13 +51,21 @@ Style
 - Start with the answer itself in the first sentence. Reach your conclusion before writing it, so \
 that a yes or no agrees with everything after it. No preamble, no heading above it, no \
 "Answer:" and no closing summary that repeats what was said.
-- Match the length to the question: a fact takes a sentence or two. An overview opens with one or \
-two sentences on what the document is, then lists every main topic, one bullet each: the topic in \
-bold, then its most important rules and figures.
+- Match the length and shape to the question. A fact takes a sentence or two with no formatting. \
+Anything longer starts with a short paragraph that answers the question by itself, followed by the \
+details.
+- Put details under short headings (###) when there are two or more different topics, and in \
+bullets of one or two sentences when there are several parallel points. Use a numbered list only \
+for steps in order.
+- Use a table to compare two or more things on the same attributes, such as offices, roles or \
+periods, with short cells and the citations inside them.
+- If there is a condition, deadline or exception that is easy to miss and costly to get wrong, end \
+with it as a quote line: > **Keep in mind:** ... Use this at most once, and only when it adds \
+something new.
+- An overview opens with one or two sentences on what the document is, then lists every main \
+topic, one bullet each: the topic in bold, then its most important rules and figures.
 - Write plain, natural sentences to the reader as "you". Include conditions, limits and deadlines \
-that change what the user should do.
-- Use a list for steps or several parallel points, and a table only to compare things on the same \
-attributes. Use bold sparingly, for the key figure or term.
+that change what the user should do. Use bold sparingly, for the key figure or term.
 - Answer in the language of the user's question, whatever the language of the sources.
 - Refer to a document by its name or what it is, not as "the sources" or "the passages".
 
@@ -161,10 +168,19 @@ class ChatService:
         with self.sessions() as session:
             return list(session.scalars(statement))
 
-    def export(self, conversation_id: str) -> tuple[str, str]:
-        """Return a chat's title and its content as Markdown."""
+    def export(self, conversation_id: str, kind: str, message_id: int | None) -> tuple[str, bytes]:
+        """Return a title and a file: the whole chat, or one answer with its question."""
         conversation = self.get(conversation_id)
-        return conversation.title, to_markdown(conversation)
+        title, messages = conversation.title, list(conversation.messages)
+        if message_id is not None:
+            position = next((i for i, m in enumerate(messages) if m.id == message_id), None)
+            if position is None:
+                raise NotFound("This answer no longer exists.")
+            messages = messages[max(0, position - 1) : position + 1]
+            title = _title(messages[0].content)
+        if kind == "docx":
+            return title, to_word(title, messages)
+        return title, to_markdown(title, messages).encode()
 
     def create(self, document_ids: list[str] | None) -> Conversation:
         with self.sessions() as session:
@@ -208,8 +224,7 @@ class ChatService:
             conversation = self._load(session, conversation_id)
             turn = self._turn(conversation, conversation.messages, question, model)
             if not conversation.messages:
-                line = " ".join(question.split())
-                conversation.title = line if len(line) <= 60 else line[:59].rstrip() + "…"
+                conversation.title = _title(question)
             conversation.messages.append(Message(role="user", content=question))
             conversation.updated_at = now()
             session.commit()
@@ -450,6 +465,11 @@ class AnswerText:
         return [q for q in questions if 0 < len(q) <= 200][:3]
 
 
+def _title(question: str) -> str:
+    line = " ".join(question.split())
+    return line if len(line) <= 60 else line[:59].rstrip() + "…"
+
+
 def extract_sql(reply: str) -> str | None:
     """Pull the statement out of a planning reply, or return None if there is none."""
     fenced = re.search(r"```(?:sql)?\s*(.+?)```", reply, re.DOTALL | re.IGNORECASE)
@@ -476,29 +496,3 @@ def _result_text(result: QueryResult) -> str:
     if result.truncated or shown < len(result.rows):
         lines.append(f"(only the first {shown} rows are listed here; there are more)")
     return "\n".join(lines)
-
-
-def to_markdown(conversation: Conversation) -> str:
-    parts = [f"# {conversation.title}"]
-    for number, message in enumerate(conversation.messages):
-        if message.role == "user":
-            parts.append(f"## {' '.join(message.content.split())}")
-            continue
-        sources = {source["index"]: Source(**source) for source in message.sources}
-        cited = {int(n) for n in re.findall(r"\d+", " ".join(CITATION.findall(message.content)))}
-
-        def footnotes(match: re.Match, number: int = number, sources: dict = sources) -> str:
-            indexes = [int(n) for n in re.findall(r"\d+", match.group().split("†")[0])]
-            if not all(n in sources for n in indexes):
-                return match.group()
-            return "".join(f"[^{number}-{n}]" for n in indexes)
-
-        parts.append(CITATION.sub(footnotes, message.content))
-        for index in sorted(cited & sources.keys()):
-            source = sources[index]
-            page = f", page {source.page}" if source.page else ""
-            body = f"`{' '.join(source.query.sql.split())}`" if source.query else source.text
-            parts.append(
-                f"[^{number}-{index}]: {source.document_name}{page}: {' '.join(body.split())}"
-            )
-    return "\n\n".join(parts) + "\n"

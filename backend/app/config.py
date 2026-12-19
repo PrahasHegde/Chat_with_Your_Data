@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     llm_provider: str = "groq"
     llm_models: StringList = [
         "openai/gpt-oss-120b",
+        # The same model with less thinking. Avoid ":high" on Groq's free plan: on harder questions
+        # it uses up the length of a reply before writing anything.
+        "openai/gpt-oss-120b:low",
         "openai/gpt-oss-20b",
         "qwen/qwen3.8-27b",
     ]

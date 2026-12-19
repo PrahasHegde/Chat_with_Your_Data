@@ -32,6 +32,16 @@ class LLM(Protocol):
         """
 
 
+def _split(model: str) -> tuple[str, str]:
+    """Split a variant such as "openai/gpt-oss-120b:high" into the model and its effort."""
+    name, _, effort = model.rpartition(":")
+    return (name, effort) if effort in ("low", "medium", "high") and name else (model, "")
+
+
+def _base(model: str) -> str:
+    return _split(model)[0]
+
+
 class LangChainLLM:
     """Uses another configured model when one is at its rate limit or unavailable.
 
@@ -49,18 +59,20 @@ class LangChainLLM:
         if model not in self._clients:
             from langchain.chat_models import init_chat_model
 
+            name, effort = _split(model)
             options = {"temperature": self.temperature, "max_retries": 0, "timeout": 60}
             if self.provider == "groq" and "gpt-oss" in model:
                 # The last model only prepares searches, where speed matters more.
                 helper = model == self.models[-1]
-                options["reasoning_effort"] = "low" if helper else "medium"
-            self._clients[model] = init_chat_model(model, model_provider=self.provider, **options)
+                options["reasoning_effort"] = effort or ("low" if helper else "medium")
+            self._clients[model] = init_chat_model(name, model_provider=self.provider, **options)
         return self._clients[model]
 
     def _candidates(self, model: str) -> list[str]:
         """The requested model first, then the others, nearest in the configured order."""
         position = self.models.index(model) if model in self.models else 0
-        others = [m for m in self.models if m != model]
+        # Variants share the limit of their model, so they cannot stand in for it.
+        others = [m for m in self.models if _base(m) == m != _base(model)]
         return [model, *sorted(others, key=lambda m: abs(self.models.index(m) - position))]
 
     async def stream(
@@ -72,10 +84,11 @@ class LangChainLLM:
         candidates = self._candidates(model)
         deadline = time.monotonic() + MAX_WAIT_SECONDS
         failure: LLMError | None = None
+        empty = False
         while True:
             # The first is listed twice to give it another go after a short wait.
             for candidate in [model, *candidates]:
-                wait = self._blocked_until.get(candidate, 0) - time.monotonic()
+                wait = self._blocked_until.get(_base(candidate), 0) - time.monotonic()
                 if wait > 0:
                     if candidate != model or wait > PATIENCE_SECONDS:
                         continue
@@ -88,7 +101,11 @@ class LangChainLLM:
                                 on_switch(candidate)
                             started = True
                             yield str(chunk.text)
-                    return
+                    if started:
+                        return
+                    # Thinking counts towards the length limit and can use all of it.
+                    logger.warning("%s returned an empty reply", candidate)
+                    empty = True
                 except Exception as error:
                     logger.warning("%s failed: %s", candidate, error)
                     problem = LLMError(self._explain(error, candidate))
@@ -97,7 +114,9 @@ class LangChainLLM:
                     if getattr(error, "status_code", None) != 429:
                         failure = problem
 
-            wait = min(self._blocked_until.get(c, 0) for c in candidates) - time.monotonic()
+            if empty:
+                raise LLMError("The model returned an empty answer. Try again.")
+            wait = min(self._blocked_until.get(_base(c), 0) for c in candidates) - time.monotonic()
             wait = max(wait, 0)
             if time.monotonic() + wait > deadline:
                 raise failure or LLMError(self._limit_message(wait))
@@ -115,7 +134,7 @@ class LangChainLLM:
                 pause = float(headers.get("retry-after", 10))
             except ValueError:
                 pause = 10.0
-        self._blocked_until[model] = time.monotonic() + max(pause, 0.5)
+        self._blocked_until[_base(model)] = time.monotonic() + max(pause, 0.5)
         return True
 
     def _limit_message(self, wait: float) -> str:

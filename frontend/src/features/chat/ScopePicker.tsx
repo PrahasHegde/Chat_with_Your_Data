@@ -1,6 +1,7 @@
 import { ChevronDown, Files } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Document } from "@/api/types";
+import { useDismiss } from "@/components/Menu";
 
 interface Props {
   documents: Document[];
@@ -15,19 +16,7 @@ export function ScopePicker({ documents, value, onChange, disabled }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: Event) => {
-      const outside = !root.current?.contains(event.target as Node);
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : outside) setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
+  useDismiss(open, () => setOpen(false), root);
 
   const only = value?.length === 1 ? documents.find((d) => d.id === value[0]) : undefined;
   const label =

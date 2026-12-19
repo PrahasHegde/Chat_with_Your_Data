@@ -89,35 +89,38 @@ export const Answer = memo(function Answer({ content, sources, streaming = false
             ),
         )}
       {cited.length > 0 && (
-        <ul aria-label="Sources" className="mt-4 flex flex-wrap gap-2">
-          {groups.map((group) => (
-            <li
-              key={group[0]!.index}
-              className="flex max-w-full flex-wrap items-center gap-1 rounded-md border border-line bg-surface py-1 pr-2.5 pl-1 text-sm"
-            >
-              {group.map((source) => (
-                <button
-                  key={source.index}
-                  type="button"
-                  onClick={() => show(source)}
-                  title={label(source)}
-                  aria-label={`Open source ${source.index}: ${label(source)}`}
-                  className="min-w-5 rounded-sm bg-mark px-1 text-xs leading-5 font-semibold text-on-mark tabular-nums hover:brightness-95 pointer-coarse:min-w-8 pointer-coarse:leading-8"
-                >
-                  {source.index}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => show(group[0]!)}
-                className="ml-1 min-w-0 truncate text-left hover:underline pointer-coarse:py-1.5"
+        <>
+          <h3 className="mt-6 mb-2 text-sm font-medium text-muted">Sources</h3>
+          <ul aria-label="Sources" className="flex flex-wrap gap-2">
+            {groups.map((group) => (
+              <li
+                key={group[0]!.index}
+                className="flex max-w-full flex-wrap items-center gap-1 rounded-md border border-line bg-surface py-1 pr-2.5 pl-1 text-sm"
               >
-                {group[0]!.document_name}
-              </button>
-              {group[0]!.query && <span className="shrink-0 text-muted">calculated</span>}
-            </li>
-          ))}
-        </ul>
+                {group.map((source) => (
+                  <button
+                    key={source.index}
+                    type="button"
+                    onClick={() => show(source)}
+                    title={label(source)}
+                    aria-label={`Open source ${source.index}: ${label(source)}`}
+                    className="min-w-5 rounded-sm bg-mark px-1 text-xs leading-5 font-semibold text-on-mark tabular-nums hover:brightness-95 pointer-coarse:min-w-8 pointer-coarse:leading-8"
+                  >
+                    {source.index}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => show(group[0]!)}
+                  className="ml-1 min-w-0 truncate text-left hover:underline pointer-coarse:py-1.5"
+                >
+                  {group[0]!.document_name}
+                </button>
+                {group[0]!.query && <span className="shrink-0 text-muted">calculated</span>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

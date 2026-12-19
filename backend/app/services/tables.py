@@ -53,7 +53,7 @@ class TableStore:
         self.files = files
 
     @staticmethod
-    def _key(document_id: str) -> str:
+    def key(document_id: str) -> str:
         return f"tables/{document_id}.duckdb"
 
     # ---- importing -----------------------------------------------------------------------
@@ -68,31 +68,31 @@ class TableStore:
                     _import_csv(db, source, stem)
                 else:
                     _import_excel(db, source, stem)
-                names = _table_names(db)
+                names = table_names(db)
                 if not names:
                     raise ParseError("No table was found in this file.")
                 described = [(name, _describe(db, name)) for name in names]
                 db.execute("CREATE SCHEMA meta")
                 db.execute("CREATE TABLE meta.descriptions (name VARCHAR, description VARCHAR)")
                 db.executemany("INSERT INTO meta.descriptions VALUES (?, ?)", described)
-            self.files.put(self._key(document_id), temporary)
+            self.files.put(self.key(document_id), temporary)
         finally:
             temporary.unlink(missing_ok=True)
         return [f"Table {name} in {filename}. {text}" for name, text in described]
 
     def delete(self, document_id: str) -> None:
-        self.files.delete(self._key(document_id))
+        self.files.delete(self.key(document_id))
 
     # ---- reading -------------------------------------------------------------------------
 
     def preview(self, document_id: str) -> list[TablePreview]:
-        path = self.files.fetch(self._key(document_id))
+        path = self.files.fetch(self.key(document_id))
         if path is None:
             return []
         with duckdb.connect(str(path), read_only=True) as db:
             previews = []
-            for name in _table_names(db):
-                table = _quote(name)
+            for name in table_names(db):
+                table = quote(name)
                 (count,) = db.execute(f"SELECT count(*) FROM {table}").fetchone()
                 columns, rows = _fetch(db.execute(f"SELECT * FROM {table}"), PREVIEW_ROWS)
                 previews.append(
@@ -106,7 +106,7 @@ class TableStore:
         return TableSession(
             (document_id, name, path)
             for document_id, name in documents
-            if is_spreadsheet(name) and (path := self.files.fetch(self._key(document_id)))
+            if is_spreadsheet(name) and (path := self.files.fetch(self.key(document_id)))
         )
 
 
@@ -128,8 +128,8 @@ class TableSession:
                 for original, description in rows:
                     name = _unique(original, taken)
                     self._db.execute(
-                        f"CREATE VIEW {_quote(name)} AS "
-                        f"SELECT * FROM {catalog}.main.{_quote(original)}"
+                        f"CREATE VIEW {quote(name)} AS "
+                        f"SELECT * FROM {catalog}.main.{quote(original)}"
                     )
                     self.tables.append(TableRef(name, document_id, document_name, description))
             # The SQL is written by a model that has read untrusted files. From here on it can
@@ -180,10 +180,10 @@ def _import_csv(db: duckdb.DuckDBPyConnection, source: Path, name: str) -> None:
         utf8.write_text(_decode(source.read_bytes()), encoding="utf-8", newline="")
         relation = db.read_csv(str(utf8), sample_size=-1)
         selection = ", ".join(
-            f"{_quote(old)} AS {_quote(new)}"
+            f"{quote(old)} AS {quote(new)}"
             for old, new in zip(relation.columns, _column_names(relation.columns), strict=True)
         )
-        relation.project(selection).create(_quote(name))
+        relation.project(selection).create(quote(name))
     except (duckdb.Error, UnicodeDecodeError) as error:
         raise ParseError("This CSV file could not be read as a table.") from error
     finally:
@@ -229,17 +229,17 @@ def _import_excel(db: duckdb.DuckDBPyConnection, source: Path, stem: str) -> Non
     for sheet, frame in frames.items():
         name = _unique(stem if len(frames) == 1 else f"{stem}_{_identifier(sheet)}", taken)
         db.register("incoming", frame)
-        db.execute(f"CREATE TABLE {_quote(name)} AS SELECT * FROM incoming")
+        db.execute(f"CREATE TABLE {quote(name)} AS SELECT * FROM incoming")
         db.unregister("incoming")
 
 
 def _describe(db: duckdb.DuckDBPyConnection, name: str) -> str:
     """Explain a table to the model: size, columns, types and typical values."""
-    table = _quote(name)
+    table = quote(name)
     (count,) = db.execute(f"SELECT count(*) FROM {table}").fetchone()
     lines = [f"{count} rows. Columns, with examples only (compute every figure with a query):"]
     for column, kind, *_ in db.execute(f"DESCRIBE {table}").fetchall():
-        quoted = _quote(column)
+        quoted = quote(column)
         values = db.execute(
             f"SELECT DISTINCT {quoted} FROM {table} WHERE {quoted} IS NOT NULL "
             f"ORDER BY 1 LIMIT {MAX_LISTED_VALUES + 1}"
@@ -251,7 +251,7 @@ def _describe(db: duckdb.DuckDBPyConnection, name: str) -> str:
     return "\n".join(lines)
 
 
-def _table_names(db: duckdb.DuckDBPyConnection) -> list[str]:
+def table_names(db: duckdb.DuckDBPyConnection) -> list[str]:
     rows = db.execute(
         "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main' ORDER BY table_oid"
     )
@@ -262,7 +262,7 @@ def _identifier(text: str) -> str:
     return re.sub(r"\W+", "_", text).strip("_").lower() or "data"
 
 
-def _quote(name: str) -> str:
+def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
@@ -287,17 +287,19 @@ def _column_names(names: list) -> list[str]:
 
 
 def _fetch(cursor, limit: int) -> tuple[list[Column], list[list]]:
-    columns = [Column(name=name, type=_kind(str(kind))) for name, kind, *_ in cursor.description]
-    return columns, [[_plain(value) for value in row] for row in cursor.fetchmany(limit)]
+    columns = [
+        Column(name=name, type=column_kind(str(kind))) for name, kind, *_ in cursor.description
+    ]
+    return columns, [[plain(value) for value in row] for row in cursor.fetchmany(limit)]
 
 
-def _kind(kind: str) -> str:
+def column_kind(kind: str) -> str:
     if re.match(r"U?(TINY|SMALL|BIG|HUGE)?INT|INTEGER|UINTEGER|DECIMAL|DOUBLE|FLOAT", kind):
         return "number"
     return "date" if re.match(r"DATE|TIMESTAMP", kind) else "text"
 
 
-def _plain(value):
+def plain(value):
     """Convert a DuckDB value to one JSON can carry."""
     if value is None or isinstance(value, bool | int | str):
         return value

@@ -95,4 +95,49 @@ export type AnswerEvent =
   | { event: "sources"; data: Source[] }
   | { event: "token"; data: string }
   | { event: "done"; data: Message }
+  /** The end of something that is not saved as a message. */
+  | { event: "end"; data: null }
   | { event: "error"; data: string };
+
+export type Aggregate = "sum" | "average" | "median" | "highest" | "lowest" | "count";
+
+/** What to show of a spreadsheet. Anything left out is chosen from the data. */
+export interface AnalysisRequest {
+  table?: string;
+  measure?: string;
+  aggregate: Aggregate;
+  filters: Record<string, string>;
+}
+
+/** One chart: a figure per group, or over time when `grain` is set. */
+export interface Series {
+  name: string;
+  grain: "day" | "month" | "year" | null;
+  /** How many groups there are; `points` may hold only the largest. */
+  groups: number;
+  points: { label: string; value: number | null }[];
+}
+
+export interface ColumnProfile extends Column {
+  missing: number;
+  distinct: number;
+  lowest: string | number | boolean | null;
+  highest: string | number | boolean | null;
+  average: number | null;
+}
+
+export interface Analysis {
+  tables: string[];
+  table: string;
+  row_count: number;
+  total_rows: number;
+  duplicates: number;
+  measures: string[];
+  measure: string | null;
+  aggregate: Aggregate;
+  dimensions: { name: string; values: string[] }[];
+  tiles: { label: string; value: number | null }[];
+  trend: Series | null;
+  breakdowns: Series[];
+  columns: ColumnProfile[];
+}

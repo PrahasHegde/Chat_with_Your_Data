@@ -70,3 +70,38 @@ def test_bad_keys_and_broken_answers_do_not_switch():
     with pytest.raises(LLMError):
         run(make(big=Client(["Half an ", ProviderError(500)]), small=small), "big")
     assert small.calls == 0
+
+
+def test_an_empty_reply_is_tried_again_and_then_handed_over():
+    big, small = Client([]), Client("hello")
+    assert run(make(big=big, small=small), "big") == ("hello", ["small"])
+    assert big.calls == 2
+
+    big = Client([])
+    with pytest.raises(LLMError, match="empty"):
+        run(make(big=big, small=Client(ProviderError(429))), "big")
+    assert big.calls == 2
+
+
+def test_variants_share_a_limit_and_never_stand_in():
+    settings = Settings(_env_file=None, llm_models=["big", "big:high", "llama:8b"])
+    llm = LangChainLLM(settings)
+    big, small = Client(ProviderError(429)), Client("hello")
+    llm._clients = {"big": big, "big:high": Client("no"), "llama:8b": small}
+    assert run(llm, "big") == ("hello", ["llama:8b"])
+    assert run(llm, "big:high") == ("hello", ["llama:8b"])  # the same model is at its limit
+
+
+def test_effort_of_a_variant_is_passed_on(monkeypatch):
+    made = []
+    monkeypatch.setattr(
+        "langchain.chat_models.init_chat_model", lambda name, **k: made.append((name, k))
+    )
+    llm = LangChainLLM(Settings(_env_file=None, llm_models=["a/gpt-oss:high", "a/gpt-oss", "z"]))
+    for model in llm.models:
+        llm._client(model)
+    assert [(name, k.get("reasoning_effort")) for name, k in made] == [
+        ("a/gpt-oss", "high"),
+        ("a/gpt-oss", "medium"),
+        ("z", None),
+    ]

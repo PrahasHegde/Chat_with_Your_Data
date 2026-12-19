@@ -1,5 +1,6 @@
 import { Download } from "lucide-react";
 import type { QueryResult } from "@/api/types";
+import { downloadCsv } from "@/components/download";
 import { DataTable } from "./DataTable";
 import { toCsv } from "./format";
 
@@ -7,15 +8,7 @@ import { toCsv } from "./format";
 export function ResultView({ result }: { result: QueryResult }) {
   const { columns, rows, sql, truncated } = result;
 
-  const download = () => {
-    // The byte order mark makes Excel read the file as UTF-8.
-    const blob = new Blob(["\ufeff", toCsv(columns, rows)], { type: "text/csv" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "result.csv";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  };
+  const download = () => downloadCsv("figures.csv", toCsv(columns, rows));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

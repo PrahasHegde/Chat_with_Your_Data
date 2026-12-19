@@ -120,3 +120,65 @@ class AppInfo(BaseModel):
 class PartsUploaded(BaseModel):
     name: str
     parts: int = Field(ge=1)
+
+
+Aggregate = Literal["sum", "average", "median", "highest", "lowest", "count"]
+
+
+class AnalysisRequest(BaseModel):
+    """What to show of a spreadsheet. Anything left out is chosen from the data."""
+
+    table: str | None = None
+    measure: str | None = None
+    aggregate: Aggregate = "sum"
+    filters: dict[str, str] = Field(default_factory=dict, max_length=10)
+
+
+class InsightsRequest(AnalysisRequest):
+    model: str | None = None
+
+
+class SeriesPoint(BaseModel):
+    label: str
+    value: float | None
+
+
+class Series(BaseModel):
+    """One chart: a figure per group, or over time when `grain` is set."""
+
+    name: str
+    grain: Literal["day", "month", "year"] | None = None
+    # How many groups there are; `points` may hold only the largest.
+    groups: int
+    points: list[SeriesPoint]
+
+
+class Dimension(BaseModel):
+    name: str
+    values: list[str]
+
+
+class ColumnProfile(BaseModel):
+    name: str
+    type: Literal["number", "date", "text"]
+    missing: int
+    distinct: int
+    lowest: Any
+    highest: Any
+    average: float | None
+
+
+class Analysis(BaseModel):
+    tables: list[str]
+    table: str
+    row_count: int
+    total_rows: int
+    duplicates: int
+    measures: list[str]
+    measure: str | None
+    aggregate: Aggregate
+    dimensions: list[Dimension]
+    tiles: list[SeriesPoint]
+    trend: Series | None
+    breakdowns: list[Series]
+    columns: list[ColumnProfile]

@@ -1,5 +1,6 @@
-import { ExternalLink, X } from "lucide-react";
+import { ChartColumn, ExternalLink, X } from "lucide-react";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { Link } from "react-router";
 import { api } from "@/api/client";
 import { useDocuments } from "@/api/queries";
 import type { QueryResult } from "@/api/types";
@@ -37,7 +38,10 @@ export function useSourcePanel() {
 
 export function SourcePanelProvider({ children }: { children: ReactNode }) {
   const [source, setSource] = useState<OpenSource | null>(null);
-  const value = useMemo(() => ({ source, open: setSource, close: () => setSource(null) }), [source]);
+  const value = useMemo(
+    () => ({ source, open: setSource, close: () => setSource(null) }),
+    [source],
+  );
   return <PanelContext value={value}>{children}</PanelContext>;
 }
 
@@ -66,6 +70,17 @@ export function SourcePanel() {
           {name}
           {page && <span className="font-normal text-muted">, page {page}</span>}
         </h2>
+        {spreadsheet && (
+          <Link
+            to={`/analytics/${documentId}`}
+            onClick={close}
+            aria-label="Open in Analytics"
+            title="Open in Analytics"
+            className="grid size-8 place-items-center rounded-md text-muted hover:bg-raised hover:text-ink pointer-coarse:size-10"
+          >
+            <ChartColumn size={17} aria-hidden />
+          </Link>
+        )}
         {document && (
           <a
             href={url}

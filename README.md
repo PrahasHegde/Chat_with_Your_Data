@@ -2,18 +2,23 @@
 
 Ask questions about your own documents and get answers that point to the exact passage they came from. A React app on a FastAPI backend, with hybrid retrieval and streamed answers from Groq.
 
+How it all works, every setting and how to change things: [developer guide](DEVELOPER_GUIDE.md).
+
 ## Features
 
 - **Cited answers:** every claim links to its source passage, shown next to the original PDF page.
 - **Hybrid search:** semantic (embeddings) and keyword (full-text) results are combined, so both paraphrases and exact terms such as part numbers are found. Small libraries are read in full.
 - **Spreadsheets with real maths:** questions about CSV and Excel files are answered by running SQL over every row, shown as a chart or table with the query behind it.
+- **Analytics:** a dashboard for every spreadsheet, with totals, trends, breakdowns, filters and insights written by the model.
+- **Downloads:** save an answer as PDF, Word, Markdown or CSV, and a whole chat as Word.
+- **Choice of models:** pick one for each question, all on Groq's free plan.
 - **PDF, Word, Markdown and text files**, including scanned PDFs when [Tesseract](https://tesseract-ocr.github.io/) is installed.
 - **Real streaming:** answers appear as they are generated, and can be stopped or regenerated.
 - **Understands the question first:** a small model works out what to search for, resolves follow-ups like "what about the second one?", and searches English documents for questions in other languages. A request for a summary reads the whole document instead of a few passages.
 - **Keeps answering at the limit:** when a model reaches its rate limit, another one steps in and the answer says so.
 - **Suggested questions** after each answer.
 - **Scoped chats:** limit a chat to the documents you choose.
-- **Everything is saved:** documents, indexes and chats survive a restart. Search past chats, or export one as Markdown.
+- **Everything is saved:** documents, indexes and chats survive a restart. Search past chats by their content.
 - Background indexing, drag and drop, light and dark themes. Works on phones and tablets, and can be added to the home screen.
 
 ## Run it
@@ -155,6 +160,8 @@ backend/app/
     storage.py       uploaded files, on disk or in Postgres
     llm.py           model provider
     chat.py          conversations, prompts, answering
+    analytics.py     dashboards and insights
+    export.py        Word and Markdown downloads
   auth.py        sign-in
   middleware.py  request checks and security headers
   config.py      every setting
@@ -163,7 +170,7 @@ backend/vercel_app.py  entry point on Vercel, imported by index.py
 frontend/src/
   api/           typed client and queries
   components/    shared UI
-  features/      chat, data (charts and tables), library, session, sources
+  features/      analytics, chat, data (charts and tables), library, session, sources
 deploy/          HTTPS setup for a public server, and the Vercel build
 ```
 

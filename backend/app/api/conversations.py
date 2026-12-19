@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import AsyncIterator
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Response
@@ -18,6 +19,11 @@ from app.schemas import (
 from app.services.chat import ChatService, Turn
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+EXPORT_TYPES = {
+    "md": "text/markdown; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
 
 
 @router.get("", response_model=list[ConversationOut])
@@ -37,14 +43,19 @@ def get_conversation(conversation_id: str, chat: ChatDep):
 
 
 @router.get("/{conversation_id}/export")
-def export_conversation(conversation_id: str, chat: ChatDep):
-    """Download a chat as Markdown, with its sources as footnotes."""
-    title, markdown = chat.export(conversation_id)
+def export_conversation(
+    conversation_id: str,
+    chat: ChatDep,
+    format: Literal["md", "docx"] = "md",
+    message: int | None = None,
+):
+    """Download a chat, or one answer in it, with its sources."""
+    title, content = chat.export(conversation_id, format, message)
     filename = quote(re.sub(r'[\s\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .") or "chat")
     return Response(
-        markdown,
-        media_type="text/markdown; charset=utf-8",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}.md"},
+        content,
+        media_type=EXPORT_TYPES[format],
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}.{format}"},
     )
 
 

@@ -29,18 +29,20 @@ export function ResultCard({ result, onOpen }: { result: QueryResult; onOpen: ()
         <figcaption className="mb-4 flex items-center justify-between gap-3 text-sm font-medium">
           {title}
           {chart.measures.length > 1 && (
-            <Select
-              aria-label="Figure to show"
-              value={measure}
-              onChange={(event) => setChosen(Number(event.target.value))}
-              className="max-w-40 rounded-md border border-line bg-surface py-1 pl-2 font-normal"
-            >
-              {chart.measures.map((i) => (
-                <option key={i} value={i}>
-                  {columns[i]!.name}
-                </option>
-              ))}
-            </Select>
+            <span className="print:hidden">
+              <Select
+                aria-label="Figure to show"
+                value={measure}
+                onChange={(event) => setChosen(Number(event.target.value))}
+                className="max-w-40 rounded-md border border-line bg-surface py-1 pl-2 font-normal"
+              >
+                {chart.measures.map((i) => (
+                  <option key={i} value={i}>
+                    {columns[i]!.name}
+                  </option>
+                ))}
+              </Select>
+            </span>
           )}
         </figcaption>
         <Chart
@@ -53,12 +55,12 @@ export function ResultCard({ result, onOpen }: { result: QueryResult; onOpen: ()
   }
 
   return (
-    <div className="mt-5 overflow-hidden rounded-xl border border-line bg-surface">
+    <div className="mt-5 break-inside-avoid overflow-hidden rounded-xl border border-line bg-surface">
       <div className="overflow-x-auto">{body}</div>
       <button
         type="button"
         onClick={onOpen}
-        className="w-full border-t border-line px-4 py-2 text-left text-sm text-muted hover:bg-raised hover:text-ink"
+        className="w-full border-t border-line px-4 py-2 text-left text-sm text-muted hover:bg-raised hover:text-ink print:hidden"
       >
         {rows.length > TABLE_ROWS && !chart
           ? `Show ${rows.length} rows and the calculation`

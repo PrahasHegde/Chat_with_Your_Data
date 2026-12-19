@@ -34,6 +34,8 @@ langgraph-prebuilt==1.2.0
 langgraph-sdk==0.4.17
 langsmith==0.18.0
 lxml==6.2.1
+markdown-it-py==4.4.0
+mdurl==0.1.2
 meteorjson==3.13.0
 numpy==2.4.6
 onnxruntime==1.32.0

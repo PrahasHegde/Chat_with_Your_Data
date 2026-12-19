@@ -1,39 +1,36 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api } from "@/api/client";
-import { keys, useConversation, useInfo, useUpdateConversation } from "@/api/queries";
+import { keys, useConversation, useUpdateConversation } from "@/api/queries";
 import type { ConversationDetail } from "@/api/types";
 import { APP_NAME } from "@/brand";
 import { useFeedback } from "@/components/Feedback";
-import { useStored } from "@/components/useStored";
 import { Answer } from "./Answer";
+import { AnswerCard } from "./AnswerCard";
 import { useAnswers } from "./AnswerProvider";
 import { Composer } from "./Composer";
 import { MessageRow } from "./MessageRow";
+import { describeModel, useModel } from "./models";
 import { NextQuestions } from "./NextQuestions";
 import { ProgressLine } from "./ProgressLine";
 import { useStickToBottom } from "./useStickToBottom";
 import { Welcome } from "./Welcome";
 
-/** "openai/gpt-oss-120b" without the part before the slash. */
-const modelName = (model: string) => model.split("/").at(-1);
-
 export function ChatPage() {
   const { id } = useParams();
   const { data: conversation, error, refetch } = useConversation(id);
   const { live, extras, ask, regenerate, stop } = useAnswers();
-  const { data: info } = useInfo();
+  const { models, model, setModel } = useModel();
   const { toast } = useFeedback();
   const client = useQueryClient();
   const navigate = useNavigate();
   const update = useUpdateConversation();
 
   // Before the first question there is no chat on the server to hold the scope.
-  const [newScope, setNewScope] = useState<string[] | null>(null);
-  const [storedModel, setModel] = useStored("model");
-  const model = info?.models.find((m) => m === storedModel) ?? info?.models[0];
+  const location = useLocation();
+  const [newScope, setNewScope] = useState<string[] | null>(location.state?.scope ?? null);
 
   const answer = id ? live[id] : undefined;
   const extra = id ? extras[id] : undefined;
@@ -89,36 +86,36 @@ export function ChatPage() {
   return (
     <>
       <div {...scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 sm:px-6">
+        <div className="mx-auto flex min-h-full w-full max-w-[52rem] flex-col px-3 sm:px-6">
           {!id && <Welcome onAsk={send} />}
           {id && (
-            <div className="space-y-8 py-8">
-              {messages.map((message) => (
+            <div className="space-y-6 py-6 sm:py-8">
+              {messages.map((message, i) => (
                 <MessageRow
                   key={message.id}
+                  conversationId={id}
                   message={message}
-                  onRegenerate={
-                    message === last && !busy ? () => regenerate(id, model) : undefined
-                  }
+                  question={messages[i - 1]?.content ?? title ?? ""}
+                  onRegenerate={message === last && !busy ? () => regenerate(id, model) : undefined}
                 />
               ))}
 
               {answer && busy && (
-                <div aria-busy="true">
+                <AnswerCard busy note={answer.content ? "is writing…" : undefined}>
                   {answer.content ? (
                     <Answer content={answer.content} sources={answer.sources} streaming />
                   ) : (
                     <ProgressLine answer={answer} />
                   )}
-                </div>
+                </AnswerCard>
               )}
 
               {!busy && extra && last?.role === "assistant" && (
                 <div className="!mt-4 space-y-4">
                   {extra.standIn && (
                     <p className="text-sm text-muted">
-                      Answered by {modelName(extra.standIn)} because the chosen model is at its
-                      limit.
+                      Answered by {describeModel(extra.standIn).name} because the chosen model is at
+                      its limit.
                     </p>
                   )}
                   <NextQuestions questions={extra.questions} onAsk={send} />
@@ -150,11 +147,12 @@ export function ChatPage() {
         </div>
       </div>
 
-      <div className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
+      <div className="mx-auto w-full max-w-[52rem] shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
         <Composer
           key={id ?? "new"}
           scope={id ? (conversation?.document_ids ?? null) : newScope}
           onScopeChange={changeScope}
+          models={models}
           model={model}
           onModelChange={setModel}
           busy={busy}

@@ -66,7 +66,13 @@ export function LineChart({ points, format, label }: Props) {
       style={{ height: HEIGHT }}
     >
       {width > 0 && (
-        <svg width={width} height={HEIGHT} className="absolute text-xs" aria-hidden>
+        <svg
+          width={width}
+          height={HEIGHT}
+          viewBox={`0 0 ${width} ${HEIGHT}`}
+          className="absolute max-w-full text-xs"
+          aria-hidden
+        >
           {axis.map((tick) => (
             <g key={tick} transform={`translate(0 ${y(tick)})`}>
               <line x1={MARGIN.left} x2={width - MARGIN.right} className="stroke-line" />

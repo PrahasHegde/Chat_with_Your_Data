@@ -6,6 +6,7 @@ import { APP_NAME } from "@/brand";
 import { IconButton } from "@/components/IconButton";
 import { Sidebar } from "@/components/Sidebar";
 import { useBackToClose } from "@/components/useBackToClose";
+import { AnalyticsPage } from "@/features/analytics/AnalyticsPage";
 import { ChatPage } from "@/features/chat/ChatPage";
 import { DropZone } from "@/features/library/DropZone";
 import { SourcePanel } from "@/features/sources/SourcePanel";
@@ -49,6 +50,7 @@ export function App() {
           )}
           <Routes>
             <Route path="/c/:id" element={<ChatPage />} />
+            <Route path="/analytics/:id?" element={<AnalyticsPage />} />
             <Route path="*" element={<ChatPage />} />
           </Routes>
         </main>
@@ -61,6 +63,7 @@ export function App() {
 
 function MobileHeader({ onMenu }: { onMenu: () => void }) {
   const id = useMatch("/c/:id")?.params.id;
+  const analytics = useMatch("/analytics/*") !== null;
   const { data: conversation } = useConversation(id);
   const navigate = useNavigate();
   return (
@@ -68,7 +71,7 @@ function MobileHeader({ onMenu }: { onMenu: () => void }) {
       <div className="flex h-12 items-center gap-1 px-2">
         <IconButton icon={Menu} label="Open menu" onClick={onMenu} />
         <span className="min-w-0 flex-1 truncate px-1 font-medium">
-          {conversation?.title ?? APP_NAME}
+          {conversation?.title ?? (analytics ? "Analytics" : APP_NAME)}
         </span>
         {id && <IconButton icon={SquarePen} label="New chat" onClick={() => navigate("/")} />}
       </div>

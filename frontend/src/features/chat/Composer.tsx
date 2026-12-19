@@ -1,13 +1,14 @@
 import { ArrowUp, Square } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
-import { useDocuments, useInfo } from "@/api/queries";
+import { useDocuments } from "@/api/queries";
 import { isTouch } from "@/components/device";
-import { Select } from "@/components/Select";
+import { ModelPicker } from "./ModelPicker";
 import { ScopePicker } from "./ScopePicker";
 
 interface Props {
   scope: string[] | null;
   onScopeChange: (scope: string[] | null) => void;
+  models: string[];
   model: string | undefined;
   onModelChange: (model: string) => void;
   busy: boolean;
@@ -18,6 +19,7 @@ interface Props {
 export function Composer({
   scope,
   onScopeChange,
+  models,
   model,
   onModelChange,
   busy,
@@ -34,7 +36,6 @@ export function Composer({
     style.height = text ? `${scrollHeight}px` : "";
   }, [text]);
 
-  const { data: info } = useInfo();
   const { data: documents = [] } = useDocuments();
   const ready = documents.filter((d) => d.status === "ready");
   const searchable = scope === null ? ready : ready.filter((d) => scope.includes(d.id));
@@ -88,20 +89,7 @@ export function Composer({
       <div className="flex items-center gap-1">
         <ScopePicker documents={ready} value={scope} onChange={onScopeChange} disabled={busy} />
         <span className="flex-1" />
-        {info && info.models.length > 1 && (
-          <Select
-            aria-label="Model"
-            value={model}
-            onChange={(event) => onModelChange(event.target.value)}
-            className="h-8 max-w-52 rounded-md pl-1 text-sm text-muted hover:text-ink pointer-coarse:h-10"
-          >
-            {info.models.map((id) => (
-              <option key={id} value={id}>
-                {id.split("/").at(-1)}
-              </option>
-            ))}
-          </Select>
-        )}
+        <ModelPicker models={models} value={model} onChange={onModelChange} />
         {busy ? (
           <button
             type="button"
