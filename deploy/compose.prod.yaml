@@ -1,0 +1,26 @@
+# Adds HTTPS in front of the app. Caddy obtains and renews the certificate for DOMAIN.
+services:
+  app:
+    ports: !reset []
+    environment:
+      ALLOWED_HOSTS: ${DOMAIN:?Set DOMAIN in .env, such as chat.example.com}
+      # Only Caddy can reach the app here, so trust the client address and scheme it reports.
+      FORWARDED_ALLOW_IPS: "*"
+
+  caddy:
+    image: caddy:2
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy:

@@ -1,106 +1,164 @@
-# 📄 Chat with DATA
+# <img src="frontend/public/favicon.svg" alt="" width="36" align="top"> Quillo
 
-A **Streamlit app** that lets you upload multiple PDFs and chat with them using a **Groq LLM**, **HuggingFace embeddings**, and **FAISS vector database**.  
+Ask questions about your own documents and get answers that point to the exact passage they came from. A React app on a FastAPI backend, with hybrid retrieval and streamed answers from Groq.
 
-This project is designed for **portfolios or resumes** to showcase real-world document retrieval, conversational AI, and interactive data applications.
+## Features
 
----
+- **Cited answers:** every claim links to its source passage, shown next to the original PDF page.
+- **Hybrid search:** semantic (FAISS) and keyword (SQLite FTS5) results are combined, so both paraphrases and exact terms such as part numbers are found. Small libraries are read in full.
+- **Spreadsheets with real maths:** questions about CSV and Excel files are answered by running SQL over every row, shown as a chart or table with the query behind it.
+- **PDF, Word, Markdown and text files**, including scanned PDFs when [Tesseract](https://tesseract-ocr.github.io/) is installed.
+- **Real streaming:** answers appear as they are generated, and can be stopped or regenerated.
+- **Follow-up questions:** "what about the second one?" is rewritten into a full search query.
+- **Scoped chats:** limit a chat to the documents you choose.
+- **Everything is saved:** documents, indexes and chats survive a restart. Search past chats, or export one as Markdown.
+- Background indexing, drag and drop, light and dark themes, mobile layout.
 
-## 🚀 Features
+## Run it
 
-- **Multi-PDF Support** – Upload and query multiple PDFs at once.  
-- **Robust PDF Parsing** – Works with standard and scanned PDFs using `UnstructuredPDFLoader`.  
-- **Vector Search** – Embeds text with HuggingFace embeddings and stores in FAISS for fast retrieval.  
-- **Conversational Memory** – Maintains last 3 user-assistant turns for context-aware answers.  
-- **Sources Displayed** – Shows file names and page numbers for retrieved answers.  
-- **Streaming-style Answers** – Answers appear progressively for an interactive experience.  
-- **Clear Data Button** – Reset chat history and vector database to start fresh.  
-
----
-
-## 🛠️ Tech Stack
-
-- **Frontend:** [Streamlit](https://streamlit.io/)  
-- **Vector Database:** [FAISS](https://github.com/facebookresearch/faiss)  
-- **Embeddings:** [HuggingFace `all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)  
-- **LLM:** [Groq ChatGroq `llama-3.1-8b-instant`](https://groq.com/)  
-- **PDF Parsing:** [LangChain UnstructuredPDFLoader](https://www.langchain.com/)  
-
----
-
-## 📂 Installation
-
-1. **Clone the repository**
-
-```bash
-git clone https://github.com/yourusername/chat-with-pdfs.git
-cd chat-with-pdfs
-```
-
-2. **Create virtual Environment**
+You need Python 3.11+, Node 22.12+ and a [Groq API key](https://console.groq.com/keys).
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate  # Mac/Linux
-.venv\Scripts\activate     # Windows
+.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+pip install -r backend/requirements.txt -c backend/constraints.txt
+npm --prefix frontend install
+npm --prefix frontend run build
 ```
 
-3. **Install dependencies**
+Copy `.env.example` to `.env` and add your key. Then:
 
 ```bash
-pip install -r requirements.txt
+cd backend
+python -m app
 ```
 
-4. **Set your Groq API Key**
-Create a .env file in the root:
+Open http://localhost:8010. The first start downloads the embedding model (about 90 MB).
+
+### With Docker
+
+Set `GROQ_API_KEY` and `APP_PASSWORD` in `.env`, then:
 
 ```bash
-GROQ_API_KEY=your_groq_api_key_here
+docker compose up --build
 ```
 
-5. Run the app:
+## Deploy
+
+The app needs a server with about 2 GB of memory and a disk that persists.
+
+### Your own server, with HTTPS
+
+1. Point a domain at the server and open ports 80 and 443.
+2. Install Docker, clone this repository, and create `.env` with `GROQ_API_KEY`, `APP_PASSWORD` and `DOMAIN`.
+3. Start it:
+
+   ```bash
+   docker compose -f compose.yaml -f deploy/compose.prod.yaml up --build -d
+   ```
+
+Caddy obtains the certificate by itself. To update, run `git pull` and the same command again.
+
+### A hosting platform
+
+Any platform that builds a `Dockerfile` works. Give it:
+
+- a persistent disk mounted at `/data`, writable by the container's `app` user,
+- `GROQ_API_KEY`, `APP_PASSWORD`, and `ALLOWED_HOSTS` set to the public host name,
+- `FORWARDED_ALLOW_IPS=*`, so the app knows it is behind the platform's HTTPS proxy,
+- `/api/health` as the health check, and exactly one instance: the index lives in memory.
+
+### Backups
+
+Everything is in the `/data` volume. Stop the app before copying it, so the database is complete:
 
 ```bash
-streamlit run app.py
+docker compose stop app
+docker compose cp app:/data ./backup
+docker compose start app
 ```
 
----
+### Security
 
-Upload one or more PDFs using the sidebar.
+- Everyone signs in with the same password and shares one library. There are no separate accounts.
+- The app refuses to listen beyond its own machine without a password. Password guesses are limited, and changing the password signs everyone out.
+- Sessions use signed, HTTP-only cookies. Requests from other sites and unknown host names are refused, and a content security policy is set.
 
-Ask questions in the chat input.
+## Develop
 
-View sources and answers streaming progressively.
+Run the API and the UI separately, with live reload:
 
-Use “Clear Data” to reset chat and upload new PDFs.
+```bash
+cd backend && uvicorn app.main:create_app --factory --reload --port 8010
+cd frontend && npm run dev        # http://localhost:5173
+```
 
+Checks:
 
-**💡 Notes**
+```bash
+pip install -r backend/requirements-dev.txt -c backend/constraints.txt
+cd backend && pytest && ruff check . && ruff format --check .
+cd frontend && npm test && npm run build
+```
 
-1.Works with scanned PDFs and complex fonts.
+API documentation is at http://localhost:8010/api/docs.
 
-2.Maintains last 3 conversation turns to provide context-aware responses.
+## How it works
 
-3.Sources are displayed for each answer to increase transparency.
+```
+upload ─► parse (OCR if scanned) ─► chunk ─► embed ─► SQLite ─► FAISS, in memory
 
----
+spreadsheet ─► typed tables in DuckDB
 
-**📈 Future Enhancements**
+question ─► rewrite if follow-up ─► semantic + keyword search ─► fuse ─┐
+         └► if spreadsheets are in scope: LLM writes SQL ─► run it ──┴► LLM ─► stream with [n] citations
+```
 
-1.True token-by-token streaming from Groq for live answers.
+Generated SQL runs in a locked-down DuckDB connection: one `SELECT`, read-only copies, no file or network access, and limits on time and memory.
 
-2.Persistent FAISS database to avoid re-indexing PDFs.
+```
+backend/app/
+  api/           HTTP routes
+  services/
+    parsers.py       file formats
+    documents.py     upload, background indexing, deletion
+    retrieval.py     hybrid search
+    tables.py        spreadsheet import and sandboxed queries
+    llm.py           model provider
+    chat.py          conversations, prompts, answering
+  auth.py        sign-in
+  middleware.py  request checks and security headers
+  config.py      every setting
+  db.py          tables and full-text index
+frontend/src/
+  api/           typed client and queries
+  components/    shared UI
+  features/      chat, data (charts and tables), library, session, sources
+deploy/          HTTPS setup for a public server
+```
 
-3.Reranking retrieved documents for higher answer accuracy.
+### Extending it
 
-Multi-modal support for images or Excel files.
+| To | Do this |
+| --- | --- |
+| Support a file type | Add a function with `@parser(".ext")` in `services/parsers.py`. The UI picks it up. |
+| Use other Groq models | Set `LLM_MODELS`. The first is the default; the last also rewrites follow-ups. |
+| Use another LLM provider | Install its LangChain package, then set `LLM_PROVIDER`, `LLM_MODELS` and its API key. |
+| Change the embedding model | Set `EMBEDDING_MODEL`. Documents are re-indexed on the next start. |
+| Change the look | Edit the colour variables at the top of `frontend/src/index.css`. |
 
-**📝 License**
+## Limits
 
-MIT License – see LICENSE
- for details.
+- It is built for one person or a small team who share a library, running as a single instance.
+- Passages relevant to a question are sent to the LLM provider. For spreadsheets that means column names, example values and query results. Parsing, OCR, embedding, search and SQL run locally.
+- A calculation is exact, but the model chooses what to calculate. Open "How this was calculated" before relying on a figure.
+- For large libraries, the model sees the most relevant passages, not everything, so "summarise all of it" works best on a small scope.
+- Tables are added through `create_all`. Add a migration tool such as Alembic before changing the schema of data you want to keep.
 
-**👨‍💻 Author**
+## License
 
-Prahas Hegde – AI developer
-[LinkedIn](https://www.linkedin.com/in/prahaas-baburai-hegdae-4a2464255/) | [GitHub](https://github.com/PrahasHegde)
+MIT
+
+## Author
+
+Prahas Hegde, AI developer: [LinkedIn](https://www.linkedin.com/in/prahaas-baburai-hegdae-4a2464255/) | [GitHub](https://github.com/PrahasHegde)
