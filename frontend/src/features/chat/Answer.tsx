@@ -1,10 +1,11 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Source } from "@/api/types";
 import { ResultCard } from "@/features/data/ResultCard";
 import { useSourcePanel } from "@/features/sources/SourcePanel";
-import { citationNumber, citedSources, remarkCitations } from "./citations";
+import { SourcePreview } from "@/features/sources/SourcePreview";
+import { citationNumber, citedSources, groupByDocument, remarkCitations } from "./citations";
 
 const label = ({ document_name, page }: Source) =>
   page ? `${document_name}, page ${page}` : document_name;
@@ -18,6 +19,7 @@ interface Props {
 /** A model answer with clickable citations and the list of sources it used. */
 export const Answer = memo(function Answer({ content, sources, streaming = false }: Props) {
   const { open } = useSourcePanel();
+  const [preview, setPreview] = useState<{ source: Source; anchor: DOMRect } | null>(null);
   const show = (source: Source) =>
     open({
       documentId: source.document_id,
@@ -41,10 +43,17 @@ export const Answer = memo(function Answer({ content, sources, streaming = false
       return (
         <button
           type="button"
-          onClick={() => show(source)}
-          title={label(source)}
+          onClick={() => {
+            setPreview(null);
+            show(source);
+          }}
+          onPointerEnter={(event) =>
+            event.pointerType === "mouse" &&
+            setPreview({ source, anchor: event.currentTarget.getBoundingClientRect() })
+          }
+          onPointerLeave={() => setPreview(null)}
           aria-label={`Source ${number}: ${label(source)}`}
-          className="mx-0.5 min-w-5 rounded-sm bg-mark px-1 text-[0.78em] leading-5 font-semibold text-on-mark tabular-nums hover:brightness-95"
+          className="mx-0.5 min-w-5 rounded-sm bg-mark px-1 text-[0.78em] leading-5 pointer-coarse:min-w-7 pointer-coarse:leading-6 font-semibold text-on-mark tabular-nums hover:brightness-95"
         >
           {number}
         </button>
@@ -58,8 +67,10 @@ export const Answer = memo(function Answer({ content, sources, streaming = false
   };
 
   const cited = streaming ? [] : citedSources(content, sources);
+  const groups = groupByDocument(cited);
   return (
-    <div>
+    <div onWheel={() => preview && setPreview(null)}>
+      {preview && <SourcePreview {...preview} />}
       <div className="prose">
         <Markdown
           remarkPlugins={[remarkGfm, [remarkCitations, { count: sources.length }]]}
@@ -78,24 +89,38 @@ export const Answer = memo(function Answer({ content, sources, streaming = false
             ),
         )}
       {cited.length > 0 && (
-        <ul aria-label="Sources" className="mt-4 flex flex-wrap gap-2">
-          {cited.map((source) => (
-            <li key={source.index} className="max-w-full">
-              <button
-                type="button"
-                onClick={() => show(source)}
-                className="flex max-w-full items-center gap-2 rounded-md border border-line bg-surface py-1 pr-2.5 pl-1 text-sm hover:border-muted"
+        <>
+          <h3 className="mt-6 mb-2 text-sm font-medium text-muted">Sources</h3>
+          <ul aria-label="Sources" className="flex flex-wrap gap-2">
+            {groups.map((group) => (
+              <li
+                key={group[0]!.index}
+                className="flex max-w-full flex-wrap items-center gap-1 rounded-md border border-line bg-surface py-1 pr-2.5 pl-1 text-sm"
               >
-                <span className="min-w-5 rounded-sm bg-mark px-1 text-xs leading-5 font-semibold text-on-mark tabular-nums">
-                  {source.index}
-                </span>
-                <span className="truncate">{source.document_name}</span>
-                {source.query && <span className="shrink-0 text-muted">calculated</span>}
-                {source.page && <span className="shrink-0 text-muted">p. {source.page}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
+                {group.map((source) => (
+                  <button
+                    key={source.index}
+                    type="button"
+                    onClick={() => show(source)}
+                    title={label(source)}
+                    aria-label={`Open source ${source.index}: ${label(source)}`}
+                    className="min-w-5 rounded-sm bg-mark px-1 text-xs leading-5 font-semibold text-on-mark tabular-nums hover:brightness-95 pointer-coarse:min-w-8 pointer-coarse:leading-8"
+                  >
+                    {source.index}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => show(group[0]!)}
+                  className="ml-1 min-w-0 truncate text-left hover:underline pointer-coarse:py-1.5"
+                >
+                  {group[0]!.document_name}
+                </button>
+                {group[0]!.query && <span className="shrink-0 text-muted">calculated</span>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

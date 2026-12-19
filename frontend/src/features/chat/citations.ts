@@ -2,7 +2,7 @@ import type { Nodes, PhrasingContent, RootContent, Text } from "mdast";
 import type { Source } from "@/api/types";
 
 // [1], [1, 2] and the 【1】 or 【1†source】 form that some models prefer.
-const CITATION = /\[(\d+(?:\s*,\s*\d+)*)\]|【(\d+)[^】]*】/g;
+const CITATION = /\[(\d+(?:\s*,\s*\d+)*)\]|【\s*(\d+)[^】]*】/g;
 const PREFIX = "#source-";
 
 const numbersIn = (match: RegExpMatchArray) => (match[1] ?? match[2] ?? "").split(",").map(Number);
@@ -11,6 +11,16 @@ const numbersIn = (match: RegExpMatchArray) => (match[1] ?? match[2] ?? "").spli
 export function citedSources(content: string, sources: Source[]): Source[] {
   const numbers = new Set([...content.matchAll(CITATION)].flatMap(numbersIn));
   return [...numbers].flatMap((n) => sources.find((source) => source.index === n) ?? []);
+}
+
+/** Sources from the same document together, with calculations apart from passages. */
+export function groupByDocument(sources: Source[]): Source[][] {
+  const groups = new Map<string, Source[]>();
+  for (const source of [...sources].sort((a, b) => a.index - b.index)) {
+    const key = `${source.document_id} ${source.query ? "calculated" : ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), source]);
+  }
+  return [...groups.values()];
 }
 
 /** Read the source number back out of a link made by `remarkCitations`. */

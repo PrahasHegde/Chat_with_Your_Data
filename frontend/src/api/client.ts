@@ -1,5 +1,7 @@
 import { readEvents } from "./sse";
 import type {
+  Analysis,
+  AnalysisRequest,
   AnswerEvent,
   AppInfo,
   Conversation,
@@ -57,7 +59,10 @@ function uploadWhole(file: File) {
 }
 
 async function uploadInParts(file: File, partBytes: number) {
-  const path = `/documents/parts/${crypto.randomUUID().replaceAll("-", "")}`;
+  // Not crypto.randomUUID: it is missing when the app is opened over plain HTTP.
+  const bytes = [...crypto.getRandomValues(new Uint8Array(16))];
+  const uploadId = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const path = `/documents/parts/${uploadId}`;
   const parts = Math.ceil(file.size / partBytes);
   for (let number = 0; number < parts; number++) {
     const body = file.slice(number * partBytes, (number + 1) * partBytes);
@@ -84,12 +89,17 @@ export const api = {
   retryDocument: (id: string) => json<Document>(`/documents/${id}/retry`, { method: "POST" }),
   deleteDocument: (id: string) => request(`/documents/${id}`, { method: "DELETE" }),
   tables: (id: string) => json<TablePreview[]>(`/documents/${id}/tables`),
+  analysis: (id: string, request: AnalysisRequest) =>
+    json<Analysis>(`/documents/${id}/analysis`, send("POST", request)),
+  insights: (id: string, request: AnalysisRequest & { model?: string }, signal: AbortSignal) =>
+    answer(`/documents/${id}/insights`, request, signal),
   documentUrl: (id: string, page?: number | null) =>
     `/api/documents/${id}/file${page ? `#page=${page}&navpanes=0` : ""}`,
 
   conversations: (search: string) =>
     json<Conversation[]>(`/conversations?${new URLSearchParams({ q: search })}`),
-  exportUrl: (id: string) => `/api/conversations/${id}/export`,
+  exportUrl: (id: string, format: "docx" | "md", message?: number) =>
+    `/api/conversations/${id}/export?format=${format}${message ? `&message=${message}` : ""}`,
   conversation: (id: string) => json<ConversationDetail>(`/conversations/${id}`),
   createConversation: (document_ids: string[] | null) =>
     json<Conversation>("/conversations", send("POST", { document_ids })),

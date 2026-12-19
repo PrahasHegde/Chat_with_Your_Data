@@ -23,6 +23,7 @@ pypdf>=6.6
 pypdfium2>=5.0
 pytesseract>=0.3.13
 python-docx>=1.2
+markdown-it-py>=3.0  # Word downloads
 
 # Spreadsheets
 duckdb>=1.4

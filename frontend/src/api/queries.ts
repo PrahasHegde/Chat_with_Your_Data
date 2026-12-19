@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Conversation, ConversationDetail } from "./types";
+import type { AnalysisRequest, Conversation, ConversationDetail } from "./types";
 
 export const keys = {
   session: ["session"] as const,
@@ -27,6 +27,14 @@ export const useTables = (id: string) =>
   useQuery({
     queryKey: ["tables", id],
     queryFn: () => api.tables(id),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+
+export const useAnalysis = (id: string, request: AnalysisRequest) =>
+  useQuery({
+    queryKey: ["analysis", id, request],
+    queryFn: () => api.analysis(id, request),
+    placeholderData: keepPreviousData,
     staleTime: Number.POSITIVE_INFINITY,
   });
 

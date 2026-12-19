@@ -24,6 +24,7 @@ WINDOWS_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 class Page:
     text: str
     number: int | None = None  # 1-based; None for formats without pages
+    headings: bool = False  # whether the text marks headings like Markdown does
 
 
 @dataclass(frozen=True)
@@ -121,9 +122,18 @@ def parse_docx(path: Path, options: ParseOptions) -> list[Page]:
     for item in document.iter_inner_content():
         if isinstance(item, Table):
             blocks += [" | ".join(cell.text.strip() for cell in row.cells) for row in item.rows]
-        else:
-            blocks.append(item.text)
-    return [Page("\n\n".join(block for block in blocks if block.strip()))]
+        elif item.text.strip():
+            level = _heading_level(item)
+            blocks.append(f"{'#' * level} {item.text.strip()}" if level else item.text)
+    return [Page("\n\n".join(block for block in blocks if block.strip()), headings=True)]
+
+
+def _heading_level(paragraph) -> int:
+    style = (paragraph.style.name if paragraph.style else "") or ""
+    if style == "Title":
+        return 1
+    number = style.removeprefix("Heading ")
+    return min(int(number), 6) if style.startswith("Heading ") and number.isdigit() else 0
 
 
 @parser(".txt", ".md")
@@ -131,7 +141,7 @@ def parse_text(path: Path, options: ParseOptions) -> list[Page]:
     data = path.read_bytes()
     for encoding in ("utf-8-sig", "cp1252"):
         try:
-            return [Page(data.decode(encoding))]
+            return [Page(data.decode(encoding), headings=path.suffix.lower() == ".md")]
         except UnicodeDecodeError:
             continue
     raise ParseError("This file is not readable text.")

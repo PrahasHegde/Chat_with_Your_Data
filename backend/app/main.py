@@ -1,14 +1,16 @@
 """Application factory. Run with `uvicorn app.main:create_app --factory`."""
 
+import gzip
 import logging
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api import conversations, documents, session
+from app.api import analytics, conversations, documents, session
 from app.api.deps import DocumentsDep, SettingsDep
 from app.auth import Auth
 from app.config import Settings, get_settings
@@ -16,6 +18,7 @@ from app.db import create_session_factory, create_tables
 from app.errors import AppError
 from app.middleware import Guard
 from app.schemas import AppInfo
+from app.services.analytics import Analyst
 from app.services.chat import ChatService
 from app.services.documents import DocumentService
 from app.services.embeddings import Embedder, OnnxEmbedder
@@ -77,11 +80,11 @@ def create_app(
         index = VectorIndex()
         retriever = Retriever(settings, sessions, embeddings, index)
         tables = TableStore(files)
+        models = llm or LangChainLLM(settings)
         app.state.settings = settings
         app.state.documents = DocumentService(settings, sessions, embeddings, index, tables, files)
-        app.state.chat = ChatService(
-            settings, sessions, retriever, tables, llm or LangChainLLM(settings)
-        )
+        app.state.chat = ChatService(settings, sessions, retriever, tables, models)
+        app.state.analyst = Analyst(files, models)
         app.state.documents.start()
         yield
         app.state.documents.stop()
@@ -105,16 +108,21 @@ def create_app(
     async def handle_app_error(_: Request, error: AppError):
         return JSONResponse({"detail": error.message}, status_code=error.status_code)
 
-    for router in (meta, session.router, documents.router, conversations.router):
+    for router in (meta, session.router, documents.router, analytics.router, conversations.router):
         app.include_router(router, prefix="/api")
     if (settings.frontend_dist / "index.html").exists():
         _serve_frontend(app, settings.frontend_dist.resolve())
     return app
 
 
+@lru_cache(maxsize=16)
+def compressed(file: Path) -> bytes:
+    return gzip.compress(file.read_bytes())
+
+
 def _serve_frontend(app: FastAPI, dist: Path) -> None:
     @app.get("/{path:path}", include_in_schema=False)
-    def frontend(path: str):
+    def frontend(path: str, request: Request):
         if path == "api" or path.startswith("api/"):
             return JSONResponse({"detail": "Not found"}, status_code=404)
         file = (dist / path).resolve()
@@ -122,7 +130,15 @@ def _serve_frontend(app: FastAPI, dist: Path) -> None:
             # Vite puts a content hash in these names, so they can be kept forever.
             hashed = path.startswith("assets/")
             cache = "public, max-age=31536000, immutable" if hashed else "no-cache"
-            return FileResponse(file, headers={"Cache-Control": cache})
+            headers = {"Cache-Control": cache}
+            if hashed and file.suffix in (".js", ".css"):
+                # A quarter of the size, which counts on a phone.
+                headers["Vary"] = "Accept-Encoding"
+                if "gzip" in request.headers.get("accept-encoding", ""):
+                    headers["Content-Encoding"] = "gzip"
+                    media_type = "text/css" if file.suffix == ".css" else "text/javascript"
+                    return Response(compressed(file), headers=headers, media_type=media_type)
+            return FileResponse(file, headers=headers)
         # Unknown paths belong to the client-side router. index.html must always be fresh
         # because it names the current hashed assets.
         return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})

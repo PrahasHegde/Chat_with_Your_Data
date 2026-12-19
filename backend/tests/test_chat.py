@@ -4,6 +4,7 @@ import json
 import pytest
 
 from app.errors import LLMError
+from app.services.planning import parse_plan
 
 
 @pytest.fixture
@@ -30,8 +31,8 @@ def messages(client, conversation):
 def test_answer_streams_and_is_saved_with_sources(client, upload, conversation, llm):
     upload()
     result = events(ask(client, conversation))
-    assert [name for name, _ in result] == ["sources", "token", "token", "done"]
-    assert result[0][1][0]["document_name"] == "notes.txt"
+    assert [name for name, _ in result] == ["status", "sources", "token", "token", "done"]
+    assert result[1][1][0]["document_name"] == "notes.txt"
 
     question, answer = messages(client, conversation)
     assert question["content"] == "What is the launch code?"
@@ -44,12 +45,15 @@ def test_answer_streams_and_is_saved_with_sources(client, upload, conversation, 
     assert "[1] notes.txt\nThe launch code is 42." in prompt[-1].content
 
 
-def test_follow_up_is_rewritten_with_history_on_the_small_model(client, upload, conversation, llm):
+def test_search_is_prepared_with_history_on_the_small_model(client, upload, conversation, llm):
     upload()
     events(ask(client, conversation))
     events(ask(client, conversation, "Why?"))
-    assert [model for _, model in llm.calls] == ["big", "small", "big"]
-    assert [m.type for m in llm.calls[2][0]] == ["system", "human", "ai", "human"]
+    assert [model for _, model in llm.calls] == ["big", "big"]
+    assert [model for _, model in llm.plans] == ["small", "small"]
+    for messages, _ in (llm.calls[1], llm.plans[1]):
+        assert [m.type for m in messages] == ["system", "human", "ai", "human"]
+    assert "1. notes.txt: The launch code is 42." in llm.plans[0][0][0].content
 
 
 def test_needs_a_ready_document(client, conversation):
@@ -62,7 +66,7 @@ def test_scope_limits_sources_and_never_widens(client, upload, conversation):
     upload("other.txt", b"beta")
     url = f"/api/conversations/{conversation}"
     client.patch(url, json={"document_ids": [chosen["id"]]})
-    sources = events(ask(client, conversation))[0][1]
+    sources = dict(events(ask(client, conversation)))["sources"]
     assert [s["document_name"] for s in sources] == ["chosen.txt"]
 
     client.delete(f"/api/documents/{chosen['id']}")
@@ -103,9 +107,62 @@ def test_hybrid_search_finds_exact_terms(client, upload, settings):
     settings.full_context_chars = 0
     for i in range(30):
         upload(f"{i}.txt", f"Part number AX-{i:03} costs {i} euros".encode())
-    sources = client.app.state.chat.retriever.retrieve('How much is "AX-017"? (NOT sure)', None)
-    assert "AX-017" in sources[0].text
-    assert len(sources) == settings.retrieval_k
+    retriever = client.app.state.chat.retriever
+    sources = retriever.retrieve(['How much is "AX-017"? (NOT sure)', "AX-021"], None)
+    assert {"AX-017", "AX-021"} <= {s.text.split()[2] for s in sources[:2]}
+    assert [s.index for s in sources] == list(range(1, len(sources) + 1))
+
+
+def test_passages_come_with_their_surroundings(client, upload, settings):
+    settings.full_context_chars, settings.context_chars = 0, 2000
+    sections = [f"## Topic {i}\n\n" + f"filler{i} " * 90 for i in range(20)]
+    sections[7] = "## Leave\n\n" + "The zebra rule grants 26 weeks. " * 25
+    upload("handbook.md", ("# Handbook\n\n" + "\n\n".join(sections)).encode())
+    [source, *_] = client.app.state.chat.retriever.retrieve(["zebra rule"], None)
+    assert "Handbook › Leave\nThe zebra rule" in source.text
+    assert "filler8" in source.text
+
+
+def test_overview_covers_every_document(client, upload, settings):
+    settings.full_context_chars = 4000
+    upload("short.txt", b"tiny note")
+    upload("long.md", "\n\n".join(f"# S{i}\n\n" + "word " * 180 for i in range(30)).encode())
+    sources = client.app.state.chat.retriever.overview(None)
+    assert sources[0].text == "tiny note"
+    assert len(sources) >= 4
+    assert sum(len(s.text) for s in sources) <= 4000
+
+
+def test_small_talk_needs_no_sources(client, upload, conversation, llm):
+    upload()
+    llm.plan, llm.reply = '{"kind": "chat", "searches": []}', ["Hello!"]
+    result = events(ask(client, conversation, "hi"))
+    assert [name for name, _ in result] == ["sources", "token", "done"]
+    assert result[0][1] == []
+
+
+def test_suggestions_are_separated_from_the_answer(client, upload, conversation, llm):
+    upload()
+    llm.reply = ["It is 4 < 5 [1].", "\n\n", "<ne", "xt>\n- Why 42?\n2. Who set", " it?\n</next>"]
+    result = dict(events(ask(client, conversation)))
+    assert result["done"]["content"] == "It is 4 < 5 [1]."
+    assert result["next"] == ["Why 42?", "Who set it?"]
+
+
+@pytest.mark.parametrize(
+    "reply", ["", "{broken", "[]", '{"kind": 3, "searches": [1], "documents": "x"}']
+)
+def test_unusable_plans_fall_back_to_the_question(reply):
+    plan = parse_plan(reply, "Why?", ["a"])
+    assert (plan.kind, plan.searches, plan.document_ids) == ("lookup", ["Why?"], [])
+
+
+def test_plan_is_read_and_bounded():
+    reply = (
+        '```json\n{"kind": "lookup", "searches": ["a","b","c","d","e"], "documents": [2, 9]}\n```'
+    )
+    plan = parse_plan(reply, "Why?", ["x", "y"])
+    assert (plan.searches, plan.document_ids) == (["a", "b", "c", "d"], ["y"])
 
 
 def test_validation_and_missing(client, conversation, upload):

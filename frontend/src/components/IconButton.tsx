@@ -12,7 +12,7 @@ export function IconButton({ icon: Icon, label, className = "", ...props }: Prop
       type="button"
       aria-label={label}
       title={label}
-      className={`grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-raised hover:text-ink disabled:opacity-40 ${className}`}
+      className={`grid size-8 shrink-0 pointer-coarse:size-10 place-items-center rounded-md text-muted hover:bg-raised hover:text-ink disabled:opacity-40 ${className}`}
       {...props}
     >
       <Icon size={17} aria-hidden />

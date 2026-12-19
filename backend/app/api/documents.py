@@ -22,8 +22,8 @@ INLINE_TYPES = {
 
 
 @router.get("", response_model=list[DocumentOut])
-def list_documents(documents: DocumentsDep):
-    return documents.list_all()
+def list_documents(documents: DocumentsDep, background: BackgroundTasks):
+    return documents.list_all(background.add_task)
 
 
 @router.post("", response_model=DocumentOut, status_code=201)

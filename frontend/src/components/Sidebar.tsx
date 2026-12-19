@@ -1,7 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, LogOut, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import {
+  ChartColumn,
+  Check,
+  Download,
+  LogOut,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Link, useMatch, useNavigate } from "react-router";
+import { Link, NavLink, useMatch, useNavigate } from "react-router";
 import { api } from "@/api/client";
 import {
   keys,
@@ -44,6 +54,15 @@ export function Sidebar({ onNavigate }: { onNavigate: () => void }) {
         >
           <Plus size={17} aria-hidden /> New chat
         </button>
+        <NavLink
+          to="/analytics"
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            `mt-2 flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-raised pointer-coarse:py-2.5 ${isActive ? "bg-raised font-medium" : ""}`
+          }
+        >
+          <ChartColumn size={17} className="text-muted" aria-hidden /> Analytics
+        </NavLink>
       </div>
 
       <nav aria-label="Chats" className="min-h-24 flex-1 overflow-y-auto px-3 pb-4">
@@ -172,11 +191,11 @@ function ChatLink({
           className="size-7"
         />
         <a
-          href={api.exportUrl(id)}
+          href={api.exportUrl(id, "docx")}
           download
-          aria-label={`Export ${title}`}
-          title="Export as Markdown"
-          className="grid size-7 place-items-center rounded-md text-muted hover:text-ink"
+          aria-label={`Download ${title}`}
+          title="Download as a Word document"
+          className="grid size-7 place-items-center pointer-coarse:size-10 rounded-md text-muted hover:text-ink"
         >
           <Download size={17} aria-hidden />
         </a>

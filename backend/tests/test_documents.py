@@ -117,7 +117,7 @@ def test_delete_removes_file_chunks_and_search_entries(client, upload, settings)
     document = upload("gone.txt", b"zebra facts")
     upload("kept.txt", b"lion facts")
     assert client.delete(f"/api/documents/{document['id']}").status_code == 204
-    sources = client.app.state.chat.retriever.retrieve("zebra facts", None)
+    sources = client.app.state.chat.retriever.retrieve(["zebra facts"], None)
     assert [s.document_name for s in sources] == ["kept.txt"]
     assert len(stored_files(client)) == 1
     assert client.delete(f"/api/documents/{document['id']}").status_code == 404
@@ -131,15 +131,12 @@ def test_library_survives_restart_and_model_change(settings, llm):
 
     with TestClient(create_app(settings, HashEmbedder(), llm)) as client:
         assert client.get("/api/documents").json()[0]["status"] == "ready"
-        [source] = client.app.state.chat.retriever.retrieve("zebra", None)
+        [source] = client.app.state.chat.retriever.retrieve(["zebra"], None)
         assert source.text == "zebra"
 
     with TestClient(create_app(settings, HashEmbedder("other"), llm)) as client:
-        if settings.serverless:  # nothing runs between requests, so it has to be asked for
-            assert "model changed" in wait_for(client, document["id"])["error"]
-            client.post(f"/api/documents/{document['id']}/retry")
         assert wait_for(client, document["id"])["status"] == "ready"
-        assert client.app.state.documents.get(document["id"]).embedding_model == "other"
+        assert client.app.state.documents.get(document["id"]).embedding_model == "other#2"
 
 
 def send_parts(client, name, *parts, announced=None):
